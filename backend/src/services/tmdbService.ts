@@ -326,8 +326,10 @@ export async function fetchRecommendPool(
     const langParam = languageCode
       ? `&with_original_language=${languageCode}`
       : "";
-    const gteParam = dateGte ? `&primary_release_date.gte=${dateGte}` : "";
-    const lteParam = dateLte ? `&primary_release_date.lte=${dateLte}` : "";
+    const dateField =
+      mediaType === "tv" ? "first_air_date" : "primary_release_date";
+    const gteParam = dateGte ? `&${dateField}.gte=${dateGte}` : "";
+    const lteParam = dateLte ? `&${dateField}.lte=${dateLte}` : "";
 
     const url = `https://api.themoviedb.org/3/discover/${mediaType}?api_key=${TMDB_API_KEY}${langParam}${genreParam}${gteParam}${lteParam}&sort_by=popularity.desc&page=1`;
     log.debug(`[TMDB] Fetching recommend pool: ${url}`);
@@ -511,10 +513,18 @@ export async function fetchCinemetaId(
 export async function fetchEnrichedData(
   title: string,
   year: string | undefined,
-  preferredType: MediaType
+  preferredType: MediaType,
+  expectedLanguages?: string[],
+  strictMediaType = false
 ): Promise<EnrichedMedia | null> {
   if (!title) return null;
-  const searchResult = await fetchTmdbRobust(title, year, preferredType);
+  const searchResult = await fetchTmdbRobust(
+    title,
+    year,
+    preferredType,
+    expectedLanguages,
+    strictMediaType
+  );
   if (!searchResult) return null;
 
   const [details, omdbData, providers] = await Promise.all([
@@ -608,7 +618,9 @@ async function fetchCollectionRecommendations(
 async function fetchTmdbRobust(
   title: string,
   year: string | undefined,
-  preferredType: MediaType
+  preferredType: MediaType,
+  expectedLanguages?: string[],
+  strictMediaType = false
 ): Promise<BasicTmdbResult | null> {
   if (!title) return null;
 
@@ -620,10 +632,20 @@ async function fetchTmdbRobust(
     .replace(/\s+(movie|show)$/i, "") // remove suffixes
     .trim();
 
-  let result = await performTmdbSearch(cleanTitle, year, preferredType);
-  if (result) return result;
+  let result = await performTmdbSearch(
+    cleanTitle,
+    year,
+    preferredType,
+    expectedLanguages
+  );
+  if (result || strictMediaType) return result;
   const fallbackType: MediaType = preferredType === "movie" ? "tv" : "movie";
-  return await performTmdbSearch(cleanTitle, year, fallbackType);
+  return await performTmdbSearch(
+    cleanTitle,
+    year,
+    fallbackType,
+    expectedLanguages
+  );
 }
 
 /** Levenshtein-distance based similarity, normalized to [0, 1] (1 = identical). Case/punctuation-insensitive. */
@@ -661,6 +683,57 @@ interface ScoredTmdbResult extends TmdbRawResult {
 }
 
 /**
+ * Checks whether a TMDB candidate's title is a plausible match for `queryTitle`,
+ * preventing loose year-only or top-popularity fallbacks from turning a bad
+ * guess like "Future" (2022) into an unrelated title like "The Future Of".
+ */
+export function isReasonableTitleMatch(
+  queryTitle: string,
+  item: TmdbRawResult
+): boolean {
+  const normalizedQuery = queryTitle.toLowerCase().trim();
+  if (!normalizedQuery) return false;
+
+  const candidates = [
+    item.title || item.name || "",
+    item.original_title || item.original_name || "",
+  ]
+    .map((s) => s.toLowerCase().trim())
+    .filter(Boolean);
+
+  for (const candidate of candidates) {
+    if (candidate === normalizedQuery) return true;
+    if (calculateSimilarity(normalizedQuery, candidate) >= 0.62) return true;
+
+    // Allow subtitle extensions like "Pushpa" -> "Pushpa: The Rise" or "Pushpa 2 - The Rule"
+    if (
+      normalizedQuery.length >= 4 &&
+      (candidate.startsWith(`${normalizedQuery}:`) ||
+        candidate.startsWith(`${normalizedQuery} -`) ||
+        candidate.startsWith(`${normalizedQuery} –`) ||
+        candidate.startsWith(`${normalizedQuery} —`))
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function filterByExpectedLanguages(
+  results: TmdbRawResult[],
+  expectedLanguages?: string[]
+): TmdbRawResult[] {
+  if (!expectedLanguages || expectedLanguages.length === 0) return results;
+  const expected = new Set(expectedLanguages.map((l) => l.toLowerCase()));
+  return results.filter(
+    (item) =>
+      !item.original_language ||
+      expected.has(item.original_language.toLowerCase())
+  );
+}
+
+/**
  * Searches TMDB for a single best-matching title, with a multi-stage fallback
  * chain to handle misspellings/transliteration variance in AI-suggested or
  * user-typed titles:
@@ -671,13 +744,15 @@ interface ScoredTmdbResult extends TmdbRawResult {
  *      against the *original* full title via `calculateSimilarity`. Stop at the first
  *      sub-query whose best candidate scores >= 0.70.
  *
- * Once a result set exists, ranking prefers (in order): exact title + year match,
- * exact title match (any year), year match only, then top-popularity fallback.
+ * Once a result set exists, candidates are filtered to `expectedLanguages` (when
+ * provided) and ranked by: exact title + year match, exact title match (any year),
+ * year + title-similarity match, then title-similarity fallback.
  */
 async function performTmdbSearch(
   queryTitle: string,
   year: string | null | undefined,
-  mediaType: MediaType
+  mediaType: MediaType,
+  expectedLanguages?: string[]
 ): Promise<BasicTmdbResult | null> {
   const endpoint = mediaType === "tv" ? "tv" : "movie";
   const baseUrl = `https://api.themoviedb.org/3/search/${endpoint}?api_key=${TMDB_API_KEY}&language=en-US&page=1`;
@@ -771,6 +846,17 @@ async function performTmdbSearch(
       return null;
     }
 
+    const candidates = filterByExpectedLanguages(
+      data.results,
+      expectedLanguages
+    );
+    if (candidates.length === 0) {
+      log.debug(
+        `[TMDB] Results for "${queryTitle}" rejected by language filter (${expectedLanguages?.join(",")})`
+      );
+      return null;
+    }
+
     const normalizedQuery = queryTitle.toLowerCase().trim();
     const yearStr = year ? String(year) : null;
 
@@ -794,27 +880,39 @@ async function performTmdbSearch(
 
     // 1. Exact title + year match (strongest signal)
     if (yearStr) {
-      const best = data.results.find(
+      const best = candidates.find(
         (item) => exactTitle(item) && matchesYear(item)
       );
       if (best) return formatTmdbResult(best, mediaType);
     }
 
     // 2. Exact title match (any year)
-    const exactOnly = data.results.find(exactTitle);
+    const exactOnly = candidates.find(exactTitle);
     if (exactOnly) return formatTmdbResult(exactOnly, mediaType);
 
-    // 3. Year match among remaining results (original behaviour)
+    // 3. Year match among title-similar results
     if (yearStr) {
-      const yearMatch = data.results.find(matchesYear);
+      const yearMatch = candidates.find(
+        (item) => matchesYear(item) && isReasonableTitleMatch(queryTitle, item)
+      );
       if (yearMatch) return formatTmdbResult(yearMatch, mediaType);
     }
 
-    log.debug(
-      `[TMDB] No exact match for "${queryTitle}" (${yearStr}). Using top result: "${data.results[0].title || data.results[0].name}"`
+    // 4. Fallback: highest-popularity candidate that reasonably matches the title
+    const reasonable = candidates.find((item) =>
+      isReasonableTitleMatch(queryTitle, item)
     );
-    // 4. Fallback: top popularity result
-    return formatTmdbResult(data.results[0], mediaType);
+    if (reasonable) {
+      log.debug(
+        `[TMDB] No exact match for "${queryTitle}" (${yearStr}). Using similar result: "${reasonable.title || reasonable.name}"`
+      );
+      return formatTmdbResult(reasonable, mediaType);
+    }
+
+    log.debug(
+      `[TMDB] No language/title-compatible match for "${queryTitle}" (${yearStr})`
+    );
+    return null;
   } catch (e) {
     return null;
   }

@@ -313,13 +313,22 @@ export async function findNearestMediaEmbeddings(
   queryEmbedding: number[],
   options: {
     mediaType?: MediaType;
+    languages?: string[];
     limit?: number;
     minSimilarity?: number;
   } = {}
 ): Promise<(MediaEmbedding & { similarity: number })[]> {
-  const { mediaType, limit = 10, minSimilarity = 0.6 } = options;
+  const { mediaType, languages, limit = 10, minSimilarity = 0.6 } = options;
   const vectorLiteral = `[${queryEmbedding.join(",")}]`;
   const similarityExpr = sql<number>`1 - (${mediaEmbeddings.embedding} <=> ${vectorLiteral}::vector)`;
+
+  const conditions = [sql`${similarityExpr} >= ${minSimilarity}`];
+  if (mediaType) {
+    conditions.push(eq(mediaEmbeddings.mediaType, mediaType));
+  }
+  if (languages && languages.length > 0) {
+    conditions.push(inArray(mediaEmbeddings.originalLanguage, languages));
+  }
 
   return attempt(
     "findNearestMediaEmbeddings",
@@ -342,14 +351,7 @@ export async function findNearestMediaEmbeddings(
           similarity: similarityExpr,
         })
         .from(mediaEmbeddings)
-        .where(
-          mediaType
-            ? and(
-                eq(mediaEmbeddings.mediaType, mediaType),
-                sql`${similarityExpr} >= ${minSimilarity}`
-              )
-            : sql`${similarityExpr} >= ${minSimilarity}`
-        )
+        .where(and(...conditions))
         .orderBy(sql`${similarityExpr} DESC`)
         .limit(limit);
     },

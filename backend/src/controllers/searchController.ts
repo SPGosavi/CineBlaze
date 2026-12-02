@@ -23,6 +23,7 @@ import {
 } from "../services/embeddingService.js";
 import { applyClickFeedbackPriors } from "../services/rankingService.js";
 import { getLanguageCodes, getGenreIds } from "../utils/languageMap.js";
+import { splitRefinementQuery } from "../utils/queryParser.js";
 import { directSearchSchema } from "../middleware/validate.js";
 import {
   MediaDetailsRequest,
@@ -454,15 +455,19 @@ export const findMovies = async (
     log.debug(`[Search] Processing: "${description.substring(0, 50)}..."`);
 
     let aiResults: AiSuggestion[] = [];
-    const isTitle = isLikelyTitleQuery(description);
-    const isGeneric = isGenericBrowsingQuery(description);
+    const { baseQuery, refinements } = splitRefinementQuery(description);
+    const isTitle = refinements.length === 0 && isLikelyTitleQuery(description);
+    const isGeneric =
+      refinements.length === 0 && isGenericBrowsingQuery(description);
 
     const trySemanticFallback = async (
       query: string,
-      preferredType?: MediaType
+      preferredType?: MediaType,
+      expectedLanguages?: string[]
     ): Promise<boolean> => {
       const semantic = await semanticSearchByQuery(query, {
         mediaType: preferredType,
+        languages: expectedLanguages,
         limit: 10,
         minSimilarity: 0.62,
       });
@@ -552,13 +557,14 @@ export const findMovies = async (
               log.debug(
                 `[Search] AI ranked ${recommendedTitles.length} titles from candidate pool.`
               );
-              // Resolve against TMDB again
+              // Resolve against TMDB again (preserving language lock)
               const results = await Promise.all(
                 recommendedTitles.map((item) =>
                   fetchEnrichedData(
                     item.title,
                     item.year?.toString() || "",
-                    item.media_type || preferredType
+                    item.media_type || preferredType,
+                    languageCodes
                   )
                 )
               );
@@ -681,18 +687,50 @@ export const findMovies = async (
       log.warn("[Search] AI Service Failed. Switching to Fallback.");
     }
 
+    const expectedLanguages = getLanguageCodes(structuredParams?.language);
+    const userWantsTV =
+      /show|series|season/i.test(baseQuery) ||
+      (structuredParams?.media_types?.length === 1 &&
+        structuredParams.media_types[0] === "tv");
+    const userWantsMovie =
+      /\b(movie|film)\b/i.test(baseQuery) ||
+      (structuredParams?.media_types?.length === 1 &&
+        structuredParams.media_types[0] === "movie");
+    const strictMediaType = userWantsTV !== userWantsMovie;
+
+    const resolveAiSuggestions = async (
+      suggestions: AiSuggestion[]
+    ): Promise<EnrichedMedia[]> => {
+      const results = await Promise.all(
+        suggestions.map((item) => {
+          let effectiveType = item.media_type || "movie";
+          if (userWantsTV && !userWantsMovie) effectiveType = "tv";
+
+          log.debug(
+            `[Search] Fetching: "${item.title}" (${item.year}) [${effectiveType}]`
+          );
+          return fetchEnrichedData(
+            item.title,
+            item.year?.toString() || "",
+            effectiveType,
+            expectedLanguages,
+            strictMediaType
+          );
+        })
+      );
+      return results.filter(Boolean) as EnrichedMedia[];
+    };
+
+    const isShortQuery = baseQuery.split(/\s+/).filter(Boolean).length < 8;
+
     // 2. Fallback Logic: Direct TMDB Search if AI returned nothing AND it's a short query
-    if (
-      (!aiResults || aiResults.length === 0) &&
-      description.split(" ").length < 8
-    ) {
+    if ((!aiResults || aiResults.length === 0) && isShortQuery) {
       log.debug(
         "[Search] AI returned 0 results. Executing Direct TMDB Search with keywords."
       );
 
-      // Extract clean keywords if it's currently a full description
       if (aiKeywords === description) {
-        aiKeywords = await extractKeywords(description);
+        aiKeywords = await extractKeywords(baseQuery);
         log.debug(`[Fallback] Extracted Keywords: "${aiKeywords}"`);
       }
 
@@ -705,11 +743,12 @@ export const findMovies = async (
       }
     }
 
-    // If it's a long description and AI returned nothing, we stop here rather than showing irrelevant TMDB results
+    // If it's a long description and AI returned nothing, try semantic fallback before returning empty
     if (!aiResults || aiResults.length === 0) {
       const semanticResolved = await trySemanticFallback(
-        aiKeywords || description,
-        /show|series|season/i.test(description) ? "tv" : "movie"
+        aiKeywords || baseQuery,
+        userWantsTV && !userWantsMovie ? "tv" : "movie",
+        expectedLanguages
       );
       if (semanticResolved) return;
 
@@ -721,48 +760,66 @@ export const findMovies = async (
     }
 
     // 3. Normal AI Flow — resolve AI suggestions against TMDB
-    // Determine media type preferences from structured params or description
-    const userWantsTV = /show|series|season/i.test(description);
-
     log.debug({ payload: JSON.stringify(aiResults) }, `[Search] AI Results:`);
-    const results = await Promise.all(
-      aiResults.map((item) => {
-        // Use the AI's media_type, but allow both types if unspecified
-        let effectiveType = item.media_type || "movie";
-        if (userWantsTV) effectiveType = "tv";
+    let foundMovies = await resolveAiSuggestions(aiResults);
 
-        log.debug(
-          `[Search] Fetching: "${item.title}" (${item.year}) [${effectiveType}]`
-        );
-        return fetchEnrichedData(
-          item.title,
-          item.year?.toString() || "",
-          effectiveType
-        );
-      })
-    );
-
-    const foundMovies = results.filter(Boolean) as EnrichedMedia[];
+    // If every AI suggestion failed TMDB/language verification (e.g. a bad
+    // generic guess like "Future" resolving to an English show on a Hindi query),
+    // retry once with those rejected titles explicitly excluded.
+    if (foundMovies.length === 0) {
+      const rejectedTitles = aiResults
+        .map((item) => item.title)
+        .filter(Boolean);
+      if (rejectedTitles.length > 0) {
+        try {
+          log.debug(
+            { rejectedTitles },
+            "[Search] AI suggestions failed TMDB/language verification. Retrying once with exclusions."
+          );
+          const retrySuggestions = await callGroqWithFallback(
+            description,
+            structuredParams,
+            rejectedTitles
+          );
+          if (retrySuggestions.length > 0) {
+            foundMovies = await resolveAiSuggestions(retrySuggestions);
+          }
+        } catch (retryError) {
+          log.warn(
+            { err: String(retryError) },
+            "[Search] Exclusion retry failed."
+          );
+        }
+      }
+    }
 
     if (foundMovies.length === 0) {
-      // If AI gave titles but TMDB found nothing, try Direct Search with keywords as last resort
-      log.debug(
-        `[Search] AI suggestions not found in TMDB. Trying Direct Search with: "${aiKeywords}"`
-      );
-      const directResults = await searchTmdbDirect(aiKeywords);
-      const enriched = await enrichWithDeepData(directResults);
-      if (enriched.length === 0) {
-        const semanticResolved = await trySemanticFallback(
-          aiKeywords || description,
-          userWantsTV ? "tv" : "movie"
+      // Only run direct TMDB title search when the query is short enough to be
+      // title/keyword-like, or after extracting concise keywords; sending a long
+      // plot sentence to TMDB /search/multi returns noise or nothing.
+      if (isShortQuery) {
+        if (aiKeywords === description) {
+          aiKeywords = await extractKeywords(baseQuery);
+        }
+        log.debug(
+          `[Search] AI suggestions not found in TMDB. Trying Direct Search with: "${aiKeywords}"`
         );
-        if (semanticResolved) return;
+        const directResults = await searchTmdbDirect(aiKeywords);
+        const enriched = await enrichWithDeepData(directResults);
+        if (enriched.length > 0) {
+          await respond(enriched, "keyword-fallback", 300);
+          return;
+        }
       }
-      await respond(
-        enriched,
-        "keyword-fallback",
-        enriched.length > 0 ? 300 : null
+
+      const semanticResolved = await trySemanticFallback(
+        aiKeywords || baseQuery,
+        userWantsTV && !userWantsMovie ? "tv" : "movie",
+        expectedLanguages
       );
+      if (semanticResolved) return;
+
+      await respond([], "none", null);
       return;
     } else {
       await respond(foundMovies, "ai", 86400);

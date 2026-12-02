@@ -55,7 +55,9 @@ export type FetchResult<T> =
 
 interface RequestOptions {
   /** Seconds before the cached response is considered stale. */
-  revalidate: number;
+  revalidate?: number;
+  /** Override Next.js fetch caching (e.g. "no-store" so empty searches aren't pinned). */
+  cache?: RequestCache;
   /** Abort budget for a single attempt. */
   timeoutMs?: number;
   /** Cache tag, so a future Server Action can invalidate on demand. */
@@ -65,7 +67,12 @@ interface RequestOptions {
 async function request<T>(
   path: string,
   init: RequestInit,
-  { revalidate, timeoutMs = DEFAULT_REQUEST_TIMEOUT, tags }: RequestOptions
+  {
+    revalidate,
+    cache,
+    timeoutMs = DEFAULT_REQUEST_TIMEOUT,
+    tags,
+  }: RequestOptions
 ): Promise<FetchResult<T>> {
   // node-fetch has no default timeout, and neither does the platform fetch
   // Next.js uses. Without this an unresponsive backend would hold the render
@@ -74,11 +81,22 @@ async function request<T>(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
+    const cacheInit: RequestInit =
+      cache === "no-store"
+        ? { cache: "no-store" }
+        : {
+            ...(cache ? { cache } : {}),
+            next: {
+              ...(revalidate !== undefined ? { revalidate } : {}),
+              ...(tags ? { tags } : {}),
+            },
+          };
+
     const response = await fetch(`${BACKEND_URL}${path}`, {
       ...init,
       headers: { ...authHeaders(), ...init.headers },
       signal: controller.signal,
-      next: { revalidate, ...(tags ? { tags } : {}) },
+      ...cacheInit,
     });
 
     if (!response.ok) {
@@ -197,9 +215,9 @@ export async function getSimilar(
  * Runs an AI search on the server so `/search?q=...` is shareable and
  * crawlable.
  *
- * Cached for a day because an uncached run costs a ~30s Groq call; the
- * backend caches the same query for 24h too, so this mostly avoids a second
- * network hop.
+ * Uses `cache: "no-store"` in Next.js so transient empty (`[]`) responses are
+ * never pinned in the Next.js Data Cache; the Express backend caches successful
+ * non-empty search results in Redis/in-memory cache.
  */
 export async function findMovies(
   description: string,
@@ -210,9 +228,8 @@ export async function findMovies(
       "/api/direct-search",
       { query: description },
       {
-        revalidate: 3600,
+        cache: "no-store",
         timeoutMs: DEFAULT_REQUEST_TIMEOUT,
-        tags: ["search"],
       }
     );
     return narrow(result, (data) => data.movies ?? []);
@@ -222,9 +239,8 @@ export async function findMovies(
     "/api/find-movies",
     { description, mode },
     {
-      revalidate: DETAIL_REVALIDATE_SECONDS,
+      cache: "no-store",
       timeoutMs: AI_REQUEST_TIMEOUT,
-      tags: ["search"],
     }
   );
 
