@@ -18,6 +18,7 @@ vi.mock("../cache/index.js", () => ({
 vi.mock("../services/aiService.js", () => ({
   extractStructuredParams: vi.fn(),
   callGroqWithFallback: vi.fn(),
+  callGroqBrowserSearch: vi.fn(async () => []),
   extractKeywords: vi.fn(async () => "hindi news future phone"),
   callGroqSimilar: vi.fn(async () => []),
   callGroqRecommend: vi.fn(async () => []),
@@ -51,6 +52,7 @@ vi.mock("../db/repositories.js", () => ({
 import {
   extractStructuredParams,
   callGroqWithFallback,
+  callGroqBrowserSearch,
 } from "../services/aiService.js";
 import {
   fetchEnrichedData,
@@ -170,6 +172,7 @@ describe("searchController findMovies", () => {
       is_generic: false,
     });
     vi.mocked(callGroqWithFallback).mockResolvedValueOnce([]);
+    vi.mocked(callGroqBrowserSearch).mockResolvedValueOnce([]);
 
     const req = {
       body: {
@@ -183,6 +186,7 @@ describe("searchController findMovies", () => {
 
     await findMovies(req, res as unknown as Response);
 
+    expect(callGroqBrowserSearch).toHaveBeenCalledTimes(1);
     expect(searchTmdbDirect).not.toHaveBeenCalled();
     expect(semanticSearchByQuery).toHaveBeenCalledWith(
       expect.any(String),
@@ -193,5 +197,53 @@ describe("searchController findMovies", () => {
     );
     expect(res.headers.get("x-resolved-by")).toBe("none");
     expect(res.payload).toEqual({ movies: [] });
+  });
+
+  it("recovers via callGroqBrowserSearch when initial AI pass returns empty", async () => {
+    vi.mocked(extractStructuredParams).mockResolvedValueOnce({
+      language: "hindi",
+      genres: [],
+      actors: [],
+      directors: [],
+      plot_keywords: "man gets news of future events on his phone",
+      mood_tags: [],
+      media_types: ["tv"],
+      era: null,
+      is_generic: false,
+    });
+    vi.mocked(callGroqWithFallback).mockResolvedValueOnce([]);
+    vi.mocked(callGroqBrowserSearch).mockResolvedValueOnce([
+      { title: "Taaza Khabar", year: "2023", media_type: "tv" },
+    ]);
+    vi.mocked(fetchEnrichedData).mockResolvedValueOnce({
+      id: 203832,
+      title: "Taaza Khabar",
+      media_type: "tv",
+      release_date: "2023-01-05",
+      overview: "A caretaker gets future news.",
+      poster_path: "/tk.jpg",
+      vote_average: 7.5,
+      original_language: "hi",
+      imdb_rating: null,
+      rotten_tomatoes: null,
+    });
+
+    const req = {
+      body: {
+        description:
+          "A hindi series about a man who gets news of future events on his phone",
+        mode: "ai",
+      },
+      user: null,
+    } as unknown as Request;
+    const res = createMockRes();
+
+    await findMovies(req, res as unknown as Response);
+
+    expect(callGroqBrowserSearch).toHaveBeenCalledTimes(1);
+    expect(res.headers.get("x-resolved-by")).toBe("ai");
+    expect(
+      (res.payload as { movies: Array<{ title: string }> }).movies[0].title
+    ).toBe("Taaza Khabar");
   });
 });

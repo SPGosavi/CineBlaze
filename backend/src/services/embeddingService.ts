@@ -3,6 +3,11 @@ import type {
   EnrichedMedia,
   MediaType,
 } from "../types/index.js";
+import {
+  EMBEDDING_API_KEY,
+  EMBEDDING_API_URL,
+  EMBEDDING_DIMENSIONS,
+} from "../config.js";
 import { isDatabaseEnabled } from "../db/index.js";
 import {
   findNearestMediaEmbeddings,
@@ -16,9 +21,19 @@ const log = childLogger("embeddings");
 
 let embeddingModelUnavailable = false;
 
+export function isEmbeddingsConfigured(): boolean {
+  if (embeddingModelUnavailable || !EMBEDDING_API_URL) return false;
+  if (EMBEDDING_API_URL.includes("googleapis.com") && !EMBEDDING_API_KEY) {
+    return false;
+  }
+  return true;
+}
+
 function isModelUnavailableError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
-  return /does not exist|do not have access|model_not_found/i.test(message);
+  return /does not exist|do not have access|model_not_found|not configured/i.test(
+    message
+  );
 }
 
 function markEmbeddingUnavailableIfNeeded(error: unknown): void {
@@ -61,7 +76,7 @@ export async function indexMediaEmbeddings(
   items: (BasicTmdbResult | EnrichedMedia)[],
   source = "search"
 ): Promise<void> {
-  if (!isDatabaseEnabled() || embeddingModelUnavailable) return;
+  if (!isDatabaseEnabled() || !isEmbeddingsConfigured()) return;
   if (!items.length) return;
 
   const unique = Array.from(
@@ -74,6 +89,12 @@ export async function indexMediaEmbeddings(
     const embedding = await groqEmbed(buildEmbeddingText(item), {
       label: "indexMediaEmbeddings",
     });
+
+    if (embedding.length !== EMBEDDING_DIMENSIONS) {
+      throw new Error(
+        `Unexpected embedding dimension ${embedding.length} (expected ${EMBEDDING_DIMENSIONS})`
+      );
+    }
 
     await upsertMediaEmbedding({
       tmdbId: item.id,
@@ -117,13 +138,16 @@ export async function semanticSearchByQuery(
     minSimilarity?: number;
   } = {}
 ): Promise<BasicTmdbResult[]> {
-  if (!isDatabaseEnabled() || embeddingModelUnavailable) return [];
+  if (!isDatabaseEnabled() || !isEmbeddingsConfigured()) return [];
   if (!query.trim()) return [];
 
   try {
     const embedding = await groqEmbed(query, {
       label: "semanticSearchByQuery",
     });
+    if (embedding.length !== EMBEDDING_DIMENSIONS) {
+      return [];
+    }
     const rows = await findNearestMediaEmbeddings(embedding, options);
     return rows.map(toBasicResult);
   } catch (error) {

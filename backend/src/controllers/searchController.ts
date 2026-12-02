@@ -3,6 +3,7 @@ import * as cache from "../cache/index.js";
 import { CacheKeys } from "../cache/index.js";
 import {
   callGroqWithFallback,
+  callGroqBrowserSearch,
   callGroqSimilar,
   extractKeywords,
   extractStructuredParams,
@@ -723,19 +724,79 @@ export const findMovies = async (
 
     const isShortQuery = baseQuery.split(/\s+/).filter(Boolean).length < 8;
 
-    // 2. Fallback Logic: Direct TMDB Search if AI returned nothing AND it's a short query
-    if ((!aiResults || aiResults.length === 0) && isShortQuery) {
-      log.debug(
-        "[Search] AI returned 0 results. Executing Direct TMDB Search with keywords."
-      );
+    // 3. Normal AI Flow — resolve AI suggestions against TMDB
+    log.debug({ payload: JSON.stringify(aiResults) }, `[Search] AI Results:`);
+    let foundMovies =
+      aiResults && aiResults.length > 0
+        ? await resolveAiSuggestions(aiResults)
+        : [];
 
+    // 3b. Web-grounded Groq browser_search recovery when the initial pass
+    // returned nothing or all guesses failed TMDB/language verification.
+    const rejectedTitles = (aiResults || [])
+      .map((item) => item.title)
+      .filter(Boolean);
+
+    if (foundMovies.length === 0) {
+      try {
+        const browserSuggestions = await callGroqBrowserSearch(
+          description,
+          structuredParams,
+          rejectedTitles
+        );
+        if (browserSuggestions.length > 0) {
+          log.debug(
+            { payload: JSON.stringify(browserSuggestions) },
+            "[Search] AI BrowserSearch Results:"
+          );
+          foundMovies = await resolveAiSuggestions(browserSuggestions);
+        }
+      } catch (browserErr) {
+        log.warn(
+          { err: String(browserErr) },
+          "[Search] BrowserSearch fallback failed."
+        );
+      }
+    }
+
+    // 3c. If initial guesses failed verification and browser_search didn't
+    // recover, try one exclusion-guided structured retry.
+    if (foundMovies.length === 0 && rejectedTitles.length > 0) {
+      try {
+        log.debug(
+          { rejectedTitles },
+          "[Search] AI suggestions failed TMDB/language verification. Retrying once with exclusions."
+        );
+        const retrySuggestions = await callGroqWithFallback(
+          description,
+          structuredParams,
+          rejectedTitles
+        );
+        if (retrySuggestions.length > 0) {
+          foundMovies = await resolveAiSuggestions(retrySuggestions);
+        }
+      } catch (retryError) {
+        log.warn(
+          { err: String(retryError) },
+          "[Search] Exclusion retry failed."
+        );
+      }
+    }
+
+    if (foundMovies.length > 0) {
+      await respond(foundMovies, "ai", 86400);
+      return;
+    }
+
+    // 4. Short-query keyword fallback & pgvector semantic fallback
+    if (isShortQuery) {
       if (aiKeywords === description) {
         aiKeywords = await extractKeywords(baseQuery);
-        log.debug(`[Fallback] Extracted Keywords: "${aiKeywords}"`);
       }
-
+      log.debug(
+        `[Search] AI yielded no verified matches. Trying Direct Search with: "${aiKeywords}"`
+      );
       const directResults = await searchTmdbDirect(aiKeywords);
-
       if (directResults.length > 0) {
         const enriched = await enrichWithDeepData(directResults);
         await respond(enriched, "keyword-fallback", 300);
@@ -743,88 +804,18 @@ export const findMovies = async (
       }
     }
 
-    // If it's a long description and AI returned nothing, try semantic fallback before returning empty
-    if (!aiResults || aiResults.length === 0) {
-      const semanticResolved = await trySemanticFallback(
-        aiKeywords || baseQuery,
-        userWantsTV && !userWantsMovie ? "tv" : "movie",
-        expectedLanguages
-      );
-      if (semanticResolved) return;
+    const semanticResolved = await trySemanticFallback(
+      aiKeywords || baseQuery,
+      userWantsTV && !userWantsMovie ? "tv" : "movie",
+      expectedLanguages
+    );
+    if (semanticResolved) return;
 
-      // Not cached: an empty result is usually a retrieval failure rather
-      // than a fact about the catalogue, and caching it would pin that
-      // failure in place for everyone who asks the same thing.
-      await respond([], "none", null);
-      return;
-    }
-
-    // 3. Normal AI Flow — resolve AI suggestions against TMDB
-    log.debug({ payload: JSON.stringify(aiResults) }, `[Search] AI Results:`);
-    let foundMovies = await resolveAiSuggestions(aiResults);
-
-    // If every AI suggestion failed TMDB/language verification (e.g. a bad
-    // generic guess like "Future" resolving to an English show on a Hindi query),
-    // retry once with those rejected titles explicitly excluded.
-    if (foundMovies.length === 0) {
-      const rejectedTitles = aiResults
-        .map((item) => item.title)
-        .filter(Boolean);
-      if (rejectedTitles.length > 0) {
-        try {
-          log.debug(
-            { rejectedTitles },
-            "[Search] AI suggestions failed TMDB/language verification. Retrying once with exclusions."
-          );
-          const retrySuggestions = await callGroqWithFallback(
-            description,
-            structuredParams,
-            rejectedTitles
-          );
-          if (retrySuggestions.length > 0) {
-            foundMovies = await resolveAiSuggestions(retrySuggestions);
-          }
-        } catch (retryError) {
-          log.warn(
-            { err: String(retryError) },
-            "[Search] Exclusion retry failed."
-          );
-        }
-      }
-    }
-
-    if (foundMovies.length === 0) {
-      // Only run direct TMDB title search when the query is short enough to be
-      // title/keyword-like, or after extracting concise keywords; sending a long
-      // plot sentence to TMDB /search/multi returns noise or nothing.
-      if (isShortQuery) {
-        if (aiKeywords === description) {
-          aiKeywords = await extractKeywords(baseQuery);
-        }
-        log.debug(
-          `[Search] AI suggestions not found in TMDB. Trying Direct Search with: "${aiKeywords}"`
-        );
-        const directResults = await searchTmdbDirect(aiKeywords);
-        const enriched = await enrichWithDeepData(directResults);
-        if (enriched.length > 0) {
-          await respond(enriched, "keyword-fallback", 300);
-          return;
-        }
-      }
-
-      const semanticResolved = await trySemanticFallback(
-        aiKeywords || baseQuery,
-        userWantsTV && !userWantsMovie ? "tv" : "movie",
-        expectedLanguages
-      );
-      if (semanticResolved) return;
-
-      await respond([], "none", null);
-      return;
-    } else {
-      await respond(foundMovies, "ai", 86400);
-      return;
-    }
+    // Not cached: an empty result is usually a retrieval failure rather
+    // than a fact about the catalogue, and caching it would pin that
+    // failure in place for everyone who asks the same thing.
+    await respond([], "none", null);
+    return;
   } catch (error) {
     log.error({ err: String(error) }, "[Search Controller]");
     res.status(500).json({ error: "Server error" });

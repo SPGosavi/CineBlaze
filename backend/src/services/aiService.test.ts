@@ -18,7 +18,7 @@ vi.mock("./llm/groq.js", () => ({
 
 import { fetchWithTimeout } from "../utils/http.js";
 import { groqChat } from "./llm/groq.js";
-import { callGroqWithFallback } from "./aiService.js";
+import { callGroqWithFallback, callGroqBrowserSearch } from "./aiService.js";
 
 function jsonResponse(body: unknown, ok = true, status = 200) {
   return {
@@ -103,5 +103,35 @@ describe("aiService grounding and prompt safeguards", () => {
     // Excluded candidates should appear in the LLM system prompt
     const messages = vi.mocked(groqChat).mock.calls[0][0];
     expect(messages[0].content).toContain("Future");
+  });
+
+  it("callGroqBrowserSearch invokes browser_search without responseFormat and extracts fenced JSON", async () => {
+    vi.mocked(groqChat).mockResolvedValueOnce(
+      'Here is the match:\n```json\n{"results":[{"title":"Taaza Khabar","year":"2023","media_type":"tv"}]}\n```'
+    );
+
+    const results = await callGroqBrowserSearch(
+      "A hindi series about a man who gets news of future events on his phone",
+      {
+        language: "hindi",
+        genres: [],
+        actors: [],
+        directors: [],
+        plot_keywords: "man gets news of future events on his phone",
+        mood_tags: [],
+        media_types: ["tv"],
+        era: null,
+        is_generic: false,
+      },
+      ["Future"]
+    );
+
+    expect(results).toEqual([
+      { title: "Taaza Khabar", year: "2023", media_type: "tv" },
+    ]);
+    const [, opts] = vi.mocked(groqChat).mock.calls[0];
+    expect(opts?.tools).toEqual([{ type: "browser_search" }]);
+    expect(opts?.responseFormat).toBeNull();
+    expect(opts?.provider).toBe("groq");
   });
 });

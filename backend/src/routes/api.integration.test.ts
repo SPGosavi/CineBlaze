@@ -96,6 +96,7 @@ vi.mock("../services/aiService.js", () => ({
   callGroqWithFallback: vi.fn(async () => [
     { title: "Inception", year: "2010", reason: "Dream sci-fi thriller" },
   ]),
+  callGroqBrowserSearch: vi.fn(async () => []),
   callGroqSimilar: vi.fn(async () => []),
   extractKeywords: vi.fn(async () => ["dreams", "sci-fi"]),
   extractStructuredParams: vi.fn(async () => ({

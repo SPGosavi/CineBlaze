@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { groqChat } from "./groq.js";
+import { groqChat, groqEmbed, normalizeL2 } from "./groq.js";
 import fetch from "node-fetch";
 
 vi.mock("node-fetch", () => ({
@@ -73,5 +73,43 @@ describe("llm/groq service", () => {
     await expect(
       groqChat([{ role: "user", content: "Fail test" }])
     ).rejects.toThrow();
+  });
+
+  it("omits response_format when tools (e.g. browser_search) are supplied", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content:
+                '{"results":[{"title":"Taaza Khabar","year":"2023","media_type":"tv"}]}',
+            },
+          },
+        ],
+      }),
+    } as any);
+
+    await groqChat([{ role: "user", content: "Find Taaza Khabar" }], {
+      tools: [{ type: "browser_search" }],
+      responseFormat: { type: "json_object" },
+    });
+
+    const [, init] = vi.mocked(fetch).mock.calls[0] as [
+      string,
+      { body: string },
+    ];
+    const sent = JSON.parse(init.body);
+    expect(sent.tools).toEqual([{ type: "browser_search" }]);
+    expect(sent.response_format).toBeUndefined();
+  });
+
+  it("L2-normalizes embedding vectors and rejects unconfigured embedding requests", async () => {
+    const normalized = normalizeL2([3, 4]);
+    expect(normalized[0]).toBeCloseTo(0.6, 5);
+    expect(normalized[1]).toBeCloseTo(0.8, 5);
+
+    await expect(groqEmbed("hello")).rejects.toThrow(/not configured/i);
   });
 });

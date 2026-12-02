@@ -38,6 +38,12 @@ export interface GroqChatOptions {
    * max_tokens. Defaults to GROQ_REASONING_EFFORT.
    */
   reasoningEffort?: "low" | "medium" | "high" | null;
+  /** Optional provider routing override ("auto" | "groq" | "gemini"). */
+  provider?: "auto" | "groq" | "gemini";
+  /** Optional model override (e.g. for browser_search). */
+  model?: string;
+  /** Optional tool definitions (e.g. Groq built-in browser_search). */
+  tools?: Array<{ type: string } & Record<string, unknown>>;
 }
 
 /** A single message in the Groq chat format */
