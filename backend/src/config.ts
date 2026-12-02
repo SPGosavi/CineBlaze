@@ -142,18 +142,68 @@ export const RATE_LIMIT_DISABLED = process.env.RATE_LIMIT_DISABLED === "true";
 export const ENABLE_BACKGROUND_JOBS =
   process.env.ENABLE_BACKGROUND_JOBS !== "false";
 
-// ─── Groq API Configuration ─────────────────────────────────────────────────
+// ─── Groq & Free-Tier LLM / Embedding Configuration ──────────────────────────
 export const GROQ_API_URL =
   process.env.GROQ_API_URL || "https://api.groq.com/openai/v1/chat/completions";
 export const GROQ_MODEL = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
 // Used when the primary model is rate-limited, decommissioned, or returns 5xx errors.
 export const GROQ_FALLBACK_MODEL =
-  process.env.GROQ_FALLBACK_MODEL || "openai/gpt-oss-20b";
+  process.env.GROQ_FALLBACK_MODEL || "qwen/qwen3.8-27b";
 export const GROQ_MAX_RETRIES = Number(process.env.GROQ_MAX_RETRIES) || 3;
-export const GROQ_EMBEDDING_MODEL =
-  process.env.GROQ_EMBEDDING_MODEL || "nomic-embed-text-v1.5";
-export const GROQ_EMBEDDING_URL =
-  process.env.GROQ_EMBEDDING_URL || "https://api.groq.com/openai/v1/embeddings";
+
+/**
+ * Built-in Groq `browser_search` tool fallback for obscure/recent titles
+ * when the structured first pass returns no verified TMDB matches.
+ */
+export const GROQ_BROWSER_SEARCH_ENABLED =
+  process.env.GROQ_BROWSER_SEARCH_ENABLED !== "false";
+export const GROQ_BROWSER_SEARCH_MODEL =
+  process.env.GROQ_BROWSER_SEARCH_MODEL || "openai/gpt-oss-120b";
+
+/**
+ * Optional Google AI Studio (Gemini free tier) credentials.
+ * Exposes an OpenAI-compatible API for both chat completions and 768-dim
+ * Matryoshka embeddings (`gemini-embedding-001`).
+ */
+export const GEMINI_API_KEY = process.env.GEMINI_API_KEY?.trim() || null;
+export const GEMINI_API_URL =
+  process.env.GEMINI_API_URL ||
+  "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+export const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+export const GEMINI_FALLBACK_MODEL =
+  process.env.GEMINI_FALLBACK_MODEL || "gemini-2.5-flash-lite";
+
+/**
+ * LLM provider preference:
+ * - "auto" (default): prefers Gemini when GEMINI_API_KEY is configured and
+ *   falls back to Groq; uses Groq directly when GEMINI_API_KEY is unset.
+ * - "groq": tries Groq first and falls back to Gemini if configured.
+ * - "gemini": tries Gemini first and falls back to Groq.
+ */
+export const LLM_PROVIDER = (process.env.LLM_PROVIDER?.trim().toLowerCase() ||
+  "auto") as "auto" | "gemini" | "groq";
+
+/**
+ * Embedding provider configuration (defaults to Gemini's free OpenAI-compatible
+ * endpoint when GEMINI_API_KEY is set, since Groq does not host embeddings).
+ */
+export const EMBEDDING_API_KEY =
+  process.env.EMBEDDING_API_KEY?.trim() || GEMINI_API_KEY || null;
+export const EMBEDDING_API_URL =
+  process.env.EMBEDDING_API_URL?.trim() ||
+  (EMBEDDING_API_KEY
+    ? "https://generativelanguage.googleapis.com/v1beta/openai/embeddings"
+    : "");
+export const EMBEDDING_MODEL =
+  process.env.EMBEDDING_MODEL?.trim() ||
+  process.env.GROQ_EMBEDDING_MODEL?.trim() ||
+  "gemini-embedding-001";
+export const EMBEDDING_DIMENSIONS =
+  Number(process.env.EMBEDDING_DIMENSIONS) || 768;
+
+// Legacy aliases preserved for compatibility
+export const GROQ_EMBEDDING_MODEL = EMBEDDING_MODEL;
+export const GROQ_EMBEDDING_URL = EMBEDDING_API_URL;
 
 /**
  * Reasoning budget for the gpt-oss models.
@@ -194,6 +244,11 @@ export const GROUNDING_SOURCE_TIMEOUT_MS =
  */
 export const GROUNDING_TOTAL_TIMEOUT_MS =
   Number(process.env.GROUNDING_TOTAL_TIMEOUT_MS) || 2500;
+
+/** Optional Tavily free-tier web search key (1,000 credits/mo, no card). */
+export const TAVILY_API_KEY = process.env.TAVILY_API_KEY?.trim() || null;
+export const TAVILY_TIMEOUT_MS =
+  Number(process.env.TAVILY_TIMEOUT_MS) || GROUNDING_SOURCE_TIMEOUT_MS;
 
 /**
  * Comma-separated grounding source toggles for safe A/B retrieval experiments.

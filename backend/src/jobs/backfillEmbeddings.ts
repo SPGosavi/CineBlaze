@@ -1,5 +1,6 @@
-import { PROVIDERS } from "../config.js";
-import { isDatabaseEnabled } from "../db/index.js";
+import { PROVIDERS, TMDB_API_KEY } from "../config.js";
+import { closeDatabase, isDatabaseEnabled } from "../db/index.js";
+import { closeCache } from "../cache/index.js";
 import { getPopularQueries } from "../db/repositories.js";
 import { findMovies } from "../controllers/searchController.js";
 import {
@@ -7,11 +8,18 @@ import {
   loadTrendingIndian,
   loadTrendingPlatform,
 } from "../controllers/trendingController.js";
-import { indexMediaEmbeddings } from "../services/embeddingService.js";
+import {
+  indexMediaEmbeddings,
+  isEmbeddingsConfigured,
+} from "../services/embeddingService.js";
+import { fetchTmdb, formatBasicTmdbResult } from "../services/tmdbService.js";
+import { sleep } from "../utils/retry.js";
 import { childLogger } from "../utils/logger.js";
 import type {
+  BasicTmdbResult,
   EnrichedMedia,
   FindMoviesRequest,
+  MediaType,
   MoviesResponse,
 } from "../types/index.js";
 import type { Request, Response } from "express";
@@ -52,9 +60,18 @@ function parseArgNumber(flag: string, fallback: number): number {
   return Math.floor(value);
 }
 
-function uniqueByMedia(items: EnrichedMedia[]): EnrichedMedia[] {
+function parseArgString(flag: string, fallback: string): string {
+  const index = process.argv.indexOf(flag);
+  if (index === -1) return fallback;
+  const value = process.argv[index + 1];
+  return value ? value.trim() : fallback;
+}
+
+function uniqueByMedia(
+  items: (BasicTmdbResult | EnrichedMedia)[]
+): (BasicTmdbResult | EnrichedMedia)[] {
   const seen = new Set<string>();
-  const output: EnrichedMedia[] = [];
+  const output: (BasicTmdbResult | EnrichedMedia)[] = [];
   for (const item of items) {
     const key = `${item.media_type}:${item.id}`;
     if (seen.has(key)) continue;
@@ -62,6 +79,36 @@ function uniqueByMedia(items: EnrichedMedia[]): EnrichedMedia[] {
     output.push(item);
   }
   return output;
+}
+
+async function loadRegionalDiscoverCatalog(
+  languages: string[],
+  pages: number
+): Promise<BasicTmdbResult[]> {
+  if (pages <= 0 || languages.length === 0) return [];
+  const collected: BasicTmdbResult[] = [];
+
+  for (const lang of languages) {
+    for (const mediaType of ["movie", "tv"] as MediaType[]) {
+      for (let page = 1; page <= pages; page++) {
+        try {
+          const url = `https://api.themoviedb.org/3/discover/${mediaType}?api_key=${TMDB_API_KEY}&with_original_language=${encodeURIComponent(lang)}&sort_by=popularity.desc&page=${page}`;
+          const data = await fetchTmdb(url);
+          const formatted = (data.results || [])
+            .map((item) => formatBasicTmdbResult(item, mediaType))
+            .filter((item): item is BasicTmdbResult => item !== null);
+          collected.push(...formatted);
+        } catch (error) {
+          log.warn(
+            { lang, mediaType, page, err: (error as Error).message },
+            "Regional discover seed page failed"
+          );
+        }
+      }
+    }
+  }
+
+  return collected;
 }
 
 function asMovies(payload: unknown): EnrichedMedia[] {
@@ -96,16 +143,35 @@ export async function backfillEmbeddings(): Promise<void> {
     log.warn("Database not configured; embedding backfill skipped");
     return;
   }
+  if (!isEmbeddingsConfigured()) {
+    log.warn(
+      "Embedding provider not configured (set GEMINI_API_KEY or EMBEDDING_API_URL); backfill skipped"
+    );
+    return;
+  }
 
   const maxItems = parseArgNumber("--max-items", 500);
   const popularLimit = parseArgNumber("--popular-limit", 40);
   const popularOffset = parseArgNumber("--popular-offset", 0);
+  const discoverPages = parseArgNumber("--discover-pages", 2);
+  const delayMs = parseArgNumber("--delay-ms", 200);
+  const languages = parseArgString("--languages", "hi,ta,te,ml,mr,ko,en")
+    .split(",")
+    .map((l) => l.trim().toLowerCase())
+    .filter(Boolean);
 
   const startedAt = Date.now();
-  const pool: EnrichedMedia[] = [];
+  const pool: (BasicTmdbResult | EnrichedMedia)[] = [];
 
   log.info(
-    { maxItems, popularLimit, popularOffset },
+    {
+      maxItems,
+      popularLimit,
+      popularOffset,
+      discoverPages,
+      languages,
+      delayMs,
+    },
     "Embedding backfill started"
   );
 
@@ -123,7 +189,16 @@ export async function backfillEmbeddings(): Promise<void> {
     );
   }
 
-  // 2) Popular historical queries seed intent-rich long tail.
+  // 2) Regional & OTT catalog discover seed so Hindi/regional series are indexed.
+  if (discoverPages > 0) {
+    const regional = await loadRegionalDiscoverCatalog(
+      languages,
+      discoverPages
+    );
+    pool.push(...regional);
+  }
+
+  // 3) Popular historical queries seed intent-rich long tail.
   const popular = await getPopularQueries(popularLimit + popularOffset, 30);
   const selectedQueries = popular.slice(
     popularOffset,
@@ -147,7 +222,15 @@ export async function backfillEmbeddings(): Promise<void> {
     return;
   }
 
-  await indexMediaEmbeddings(unique, "backfill");
+  // Batch in slices of 10 (indexMediaEmbeddings caps at 12 per call) with pacing
+  // so free-tier embedding RPM limits are respected.
+  const BATCH_SIZE = 10;
+  for (let i = 0; i < unique.length; i += BATCH_SIZE) {
+    await indexMediaEmbeddings(unique.slice(i, i + BATCH_SIZE), "backfill");
+    if (delayMs > 0 && i + BATCH_SIZE < unique.length) {
+      await sleep(delayMs);
+    }
+  }
 
   log.info(
     {
@@ -160,8 +243,13 @@ export async function backfillEmbeddings(): Promise<void> {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  backfillEmbeddings().catch((error) => {
-    log.error({ err: (error as Error).message }, "Embedding backfill failed");
-    process.exitCode = 1;
-  });
+  backfillEmbeddings()
+    .catch((error) => {
+      log.error({ err: (error as Error).message }, "Embedding backfill failed");
+      process.exitCode = 1;
+    })
+    .finally(async () => {
+      await closeCache();
+      await closeDatabase();
+    });
 }

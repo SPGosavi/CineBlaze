@@ -2,6 +2,10 @@ import {
   GROUNDING_SOURCE_TIMEOUT_MS,
   GROUNDING_TOTAL_TIMEOUT_MS,
   GROUNDING_SOURCES,
+  GROQ_BROWSER_SEARCH_ENABLED,
+  GROQ_BROWSER_SEARCH_MODEL,
+  TAVILY_API_KEY,
+  TAVILY_TIMEOUT_MS,
   TMDB_API_KEY,
 } from "../config.js";
 import { fetchWithTimeout, bestEffort } from "../utils/http.js";
@@ -212,10 +216,19 @@ function parseJsonObjectSafe(
     throw new LlmResponseValidationError(`${label}: empty response content`);
   }
 
-  const cleaned = text.replace(/```json|```/g, "").trim();
+  const cleaned = text.replace(/```json|```/gi, "").trim();
   try {
     return JSON.parse(cleaned) as unknown;
   } catch {
+    const firstBrace = cleaned.indexOf("{");
+    const lastBrace = cleaned.lastIndexOf("}");
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      try {
+        return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)) as unknown;
+      } catch {
+        // fall through to structured error
+      }
+    }
     throw new LlmResponseValidationError(`${label}: malformed JSON`, {
       payload: cleaned.substring(0, 300),
     });
@@ -268,6 +281,67 @@ export async function extractKeywords(query: string): Promise<string> {
       "[AI] Keyword extraction failed, falling back to raw query:"
     );
     return query;
+  }
+}
+
+// ─── Web Search Grounding (Tavily -> DuckDuckGo Lite Fallback) ───────────────
+
+let tavilyQuotaExhausted = false;
+
+async function fetchTavilySearch(query: string): Promise<string> {
+  if (!TAVILY_API_KEY || tavilyQuotaExhausted) return "";
+
+  try {
+    const res = await fetchWithTimeout(
+      "https://api.tavily.com/search",
+      TAVILY_TIMEOUT_MS,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TAVILY_API_KEY}`,
+        },
+        body: JSON.stringify({
+          query,
+          search_depth: "basic",
+          max_results: 4,
+          include_answer: false,
+        }),
+      }
+    );
+
+    if (res.status === 429 || res.status === 432) {
+      tavilyQuotaExhausted = true;
+      log.warn(
+        { status: res.status },
+        "[Search] Tavily quota/rate limit reached; falling back to DuckDuckGo Lite"
+      );
+      return "";
+    }
+
+    if (!res.ok) {
+      log.warn(
+        { status: res.status },
+        "[Search] Tavily search returned non-OK status"
+      );
+      return "";
+    }
+
+    const data = (await res.json()) as {
+      results?: Array<{ title?: string; content?: string }>;
+    };
+    const items = (data.results || [])
+      .filter((r) => r.title || r.content)
+      .slice(0, 4)
+      .map(
+        (r) =>
+          `[Web] ${(r.title || "").trim()}: ${(r.content || "").replace(/\s+/g, " ").trim().slice(0, 260)}`
+      );
+
+    return items.join("\n");
+  } catch (e: any) {
+    log.warn({ err: String(e.message) }, "[Search] Tavily search failed:");
+    return "";
   }
 }
 
@@ -612,10 +686,16 @@ async function getStableContext(
     });
   }
 
-  if (sourceEnabled("ddg")) {
+  if (sourceEnabled("ddg") || sourceEnabled("web")) {
     sources.push({
-      label: "ddg",
-      run: () => fetchDDGLite(baseQuery),
+      label: TAVILY_API_KEY && !tavilyQuotaExhausted ? "tavily" : "ddg",
+      run: async () => {
+        if (TAVILY_API_KEY && !tavilyQuotaExhausted) {
+          const tavilyOut = await fetchTavilySearch(baseQuery);
+          if (tavilyOut) return tavilyOut;
+        }
+        return fetchDDGLite(baseQuery);
+      },
     });
   }
 
@@ -1009,6 +1089,89 @@ async function makeGroqRequest(
 
   log.debug(`[AI] Raw Response: ${content?.substring(0, 200)}...`);
   return parseSuggestionsSafe(content, "makeGroqRequest");
+}
+
+/**
+ * Web-grounded fallback using Groq's built-in `browser_search` tool on
+ * `openai/gpt-oss-120b`. Runs only when the structured first pass produced
+ * no TMDB-verified matches, because `browser_search` cannot be paired with
+ * `response_format: { type: "json_schema" }`.
+ */
+export async function callGroqBrowserSearch(
+  userQuery: string,
+  structuredParams: StructuredParams | null = null,
+  excludedTitles: string[] = []
+): Promise<AiSuggestion[]> {
+  if (!GROQ_BROWSER_SEARCH_ENABLED) return [];
+
+  const params = structuredParams || getDefaultParams();
+  const { baseQuery } = splitRefinementQuery(userQuery);
+  const constraints: string[] = [];
+  if (params.language) {
+    constraints.push(
+      `- Language: ${params.language} (MUST be a ${params.language}-language production)`
+    );
+  }
+  if (params.actors.length > 0) {
+    constraints.push(`- Must star: ${params.actors.join(", ")}`);
+  }
+  if (params.directors.length > 0) {
+    constraints.push(`- Directed by: ${params.directors.join(", ")}`);
+  }
+  if (params.era) {
+    constraints.push(`- Era/Period: ${params.era}`);
+  }
+  constraints.push(`- Media types: ${params.media_types.join(", ")}`);
+  if (excludedTitles.length > 0) {
+    constraints.push(
+      `- Excluded (do NOT return): ${excludedTitles.join(", ")}`
+    );
+  }
+
+  const systemPrompt = `You are a cinema and OTT series identification expert.
+Use the browser_search tool to search Wikipedia/IMDb/OTT news for the real movie or TV series matching the user's description.
+
+CONSTRAINTS:
+${constraints.join("\n")}
+
+RULES:
+1. Always search the web using browser_search before answering when the title is not immediately certain.
+2. Never return generic partial words (e.g. "Future") or titles in the wrong language.
+3. Return ONLY a valid JSON object (no markdown, no explanation) in this exact shape:
+{"results": [{"title": "Exact Official Title", "year": "YYYY", "media_type": "movie" or "tv"}]}`;
+
+  try {
+    const content = await groqChat(
+      [
+        { role: "system", content: systemPrompt },
+        {
+          role: "user",
+          content: `Search the web and identify this title: "${baseQuery}"`,
+        },
+      ],
+      {
+        provider: "groq",
+        model: GROQ_BROWSER_SEARCH_MODEL,
+        tools: [{ type: "browser_search" }],
+        responseFormat: null,
+        reasoningEffort: "low",
+        temperature: 0.1,
+        maxTokens: 2048,
+        label: "callGroqBrowserSearch",
+      }
+    );
+
+    log.debug(
+      `[AI BrowserSearch] Raw Response: ${content?.substring(0, 200)}...`
+    );
+    return parseSuggestionsSafe(content, "callGroqBrowserSearch");
+  } catch (e: any) {
+    log.warn(
+      { err: String(e?.message || e) },
+      "[AI BrowserSearch] Web-grounded fallback failed:"
+    );
+    return [];
+  }
 }
 
 // ─── JSON Parser ────────────────────────────────────────────────────────────
