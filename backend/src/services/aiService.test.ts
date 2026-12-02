@@ -1,0 +1,107 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+vi.mock("../utils/http.js", async () => {
+  const actual =
+    await vi.importActual<typeof import("../utils/http.js")>(
+      "../utils/http.js"
+    );
+  return {
+    ...actual,
+    fetchWithTimeout: vi.fn(),
+  };
+});
+
+vi.mock("./llm/groq.js", () => ({
+  groqChat: vi.fn(),
+  groqEmbed: vi.fn(),
+}));
+
+import { fetchWithTimeout } from "../utils/http.js";
+import { groqChat } from "./llm/groq.js";
+import { callGroqWithFallback } from "./aiService.js";
+
+function jsonResponse(body: unknown, ok = true, status = 200) {
+  return {
+    ok,
+    status,
+    json: async () => body,
+    text: async () => "",
+  } as any;
+}
+
+describe("aiService grounding and prompt safeguards", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("strips refinement text and mood tags from grounding URLs and tokenizes TMDB keyword lookups", async () => {
+    const requestedUrls: string[] = [];
+    vi.mocked(fetchWithTimeout).mockImplementation(async (url: string) => {
+      requestedUrls.push(url);
+      if (url.includes("en.wikipedia.org")) {
+        return jsonResponse({ query: { search: [] } });
+      }
+      if (url.includes("/search/keyword")) {
+        return jsonResponse({ results: [] });
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({}),
+        text: async () => "",
+      } as any;
+    });
+
+    vi.mocked(groqChat).mockResolvedValueOnce(
+      JSON.stringify({
+        results: [{ title: "Taaza Khabar", year: "2023", media_type: "tv" }],
+      })
+    );
+
+    const results = await callGroqWithFallback(
+      "A hindi series about a man who gets news of future events on his phone; refine with: mind-bending",
+      {
+        language: "hindi",
+        genres: [],
+        actors: [],
+        directors: [],
+        plot_keywords: "man receives news of future events on his phone",
+        mood_tags: ["mind-bending"],
+        media_types: ["tv"],
+        era: null,
+        is_generic: false,
+      },
+      ["Future"]
+    );
+
+    expect(results).toEqual([
+      { title: "Taaza Khabar", year: "2023", media_type: "tv" },
+    ]);
+
+    const wikiUrls = requestedUrls.filter((u) =>
+      u.includes("en.wikipedia.org")
+    );
+    expect(wikiUrls.length).toBeGreaterThan(0);
+    for (const u of wikiUrls) {
+      expect(decodeURIComponent(u)).not.toContain("refine with");
+      expect(decodeURIComponent(u)).not.toContain("mind-bending");
+    }
+
+    // Long plot sentences must not hit TMDB /search/multi
+    expect(requestedUrls.some((u) => u.includes("/search/multi"))).toBe(false);
+
+    // /search/keyword must receive individual short tokens, not the full sentence
+    const keywordUrls = requestedUrls.filter((u) =>
+      u.includes("/search/keyword")
+    );
+    expect(keywordUrls.length).toBeGreaterThan(0);
+    for (const u of keywordUrls) {
+      const q = new URL(u).searchParams.get("query") ?? "";
+      expect(q.split(/\s+/).length).toBe(1);
+    }
+
+    // Excluded candidates should appear in the LLM system prompt
+    const messages = vi.mocked(groqChat).mock.calls[0][0];
+    expect(messages[0].content).toContain("Future");
+  });
+});

@@ -1,0 +1,197 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import type { Request, Response } from "express";
+
+vi.mock("../cache/index.js", () => ({
+  get: vi.fn(async () => undefined),
+  set: vi.fn(async () => {}),
+  CacheKeys: {
+    search: (mode: string, description: string) =>
+      `search:${mode}:${description.toLowerCase().trim()}`,
+    directSearch: (query: string) =>
+      `directSearch:${query.toLowerCase().trim()}`,
+    details: (type: string, id: number) => `details:${type}:${id}`,
+    detailsByTitle: (title: string, year?: string, mediaType?: string) =>
+      `details:title:${title}:${year ?? ""}:${mediaType ?? ""}`,
+  },
+}));
+
+vi.mock("../services/aiService.js", () => ({
+  extractStructuredParams: vi.fn(),
+  callGroqWithFallback: vi.fn(),
+  extractKeywords: vi.fn(async () => "hindi news future phone"),
+  callGroqSimilar: vi.fn(async () => []),
+  callGroqRecommend: vi.fn(async () => []),
+}));
+
+vi.mock("../services/tmdbService.js", () => ({
+  fetchEnrichedData: vi.fn(),
+  fetchFullDetailsById: vi.fn(async () => null),
+  getNativeTmdbRecommendations: vi.fn(async () => []),
+  enrichWithDeepData: vi.fn(async (items: unknown[]) => items),
+  searchTmdbDirect: vi.fn(async () => []),
+  fetchWatchProviders: vi.fn(async () => []),
+  fetchRecommendPool: vi.fn(async () => []),
+}));
+
+vi.mock("../services/embeddingService.js", () => ({
+  indexMediaEmbeddings: vi.fn(async () => {}),
+  semanticSearchByQuery: vi.fn(async () => []),
+}));
+
+vi.mock("../services/rankingService.js", () => ({
+  applyClickFeedbackPriors: vi.fn(async (items: unknown[]) => items),
+}));
+
+vi.mock("../db/repositories.js", () => ({
+  recordSearch: vi.fn(async () => {}),
+  recordSearchSelection: vi.fn(async () => {}),
+  recordWatchEvent: vi.fn(async () => {}),
+}));
+
+import {
+  extractStructuredParams,
+  callGroqWithFallback,
+} from "../services/aiService.js";
+import {
+  fetchEnrichedData,
+  searchTmdbDirect,
+} from "../services/tmdbService.js";
+import { semanticSearchByQuery } from "../services/embeddingService.js";
+import { findMovies } from "./searchController.js";
+
+function createMockRes() {
+  const headers = new Map<string, string>();
+  const res = {
+    statusCode: 200,
+    payload: null as unknown,
+    headers,
+    status(code: number) {
+      this.statusCode = code;
+      return this;
+    },
+    setHeader(name: string, value: string) {
+      headers.set(name.toLowerCase(), value);
+      return this;
+    },
+    json(body: unknown) {
+      this.payload = body;
+      return this;
+    },
+    end() {
+      return this;
+    },
+  };
+  return res;
+}
+
+describe("searchController findMovies", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("retries with excludedTitles when initial AI guess fails language/TMDB validation", async () => {
+    vi.mocked(extractStructuredParams).mockResolvedValueOnce({
+      language: "hindi",
+      genres: [],
+      actors: [],
+      directors: [],
+      plot_keywords: "man receives news of future events on his phone",
+      mood_tags: [],
+      media_types: ["tv"],
+      era: null,
+      is_generic: false,
+    });
+
+    vi.mocked(callGroqWithFallback)
+      .mockResolvedValueOnce([
+        { title: "Future", year: "2022", media_type: "tv" },
+      ])
+      .mockResolvedValueOnce([
+        { title: "Taaza Khabar", year: "2023", media_type: "tv" },
+      ]);
+
+    vi.mocked(fetchEnrichedData)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        id: 203832,
+        title: "Taaza Khabar",
+        media_type: "tv",
+        release_date: "2023-01-05",
+        overview: "A caretaker gets future news.",
+        poster_path: "/tk.jpg",
+        vote_average: 7.5,
+        original_language: "hi",
+        imdb_rating: null,
+        rotten_tomatoes: null,
+      });
+
+    const req = {
+      body: {
+        description:
+          "A hindi series about a man who gets news of future events on his phone",
+        mode: "ai",
+      },
+      user: null,
+    } as unknown as Request;
+    const res = createMockRes();
+
+    await findMovies(req, res as unknown as Response);
+
+    expect(callGroqWithFallback).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(callGroqWithFallback).mock.calls[1][2]).toEqual([
+      "Future",
+    ]);
+    expect(fetchEnrichedData).toHaveBeenCalledWith(
+      "Future",
+      "2022",
+      "tv",
+      ["hi"],
+      true
+    );
+    expect(res.headers.get("x-resolved-by")).toBe("ai");
+    expect(
+      (res.payload as { movies: Array<{ title: string }> }).movies
+    ).toHaveLength(1);
+    expect(
+      (res.payload as { movies: Array<{ title: string }> }).movies[0].title
+    ).toBe("Taaza Khabar");
+  });
+
+  it("skips direct TMDB sentence search on long plot queries and passes expectedLanguages to semantic fallback", async () => {
+    vi.mocked(extractStructuredParams).mockResolvedValueOnce({
+      language: "hindi",
+      genres: [],
+      actors: [],
+      directors: [],
+      plot_keywords: "man gets news of future events on his phone",
+      mood_tags: [],
+      media_types: ["tv"],
+      era: null,
+      is_generic: false,
+    });
+    vi.mocked(callGroqWithFallback).mockResolvedValueOnce([]);
+
+    const req = {
+      body: {
+        description:
+          "A hindi series about a man who gets news of future events on his phone",
+        mode: "ai",
+      },
+      user: null,
+    } as unknown as Request;
+    const res = createMockRes();
+
+    await findMovies(req, res as unknown as Response);
+
+    expect(searchTmdbDirect).not.toHaveBeenCalled();
+    expect(semanticSearchByQuery).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        mediaType: "tv",
+        languages: ["hi"],
+      })
+    );
+    expect(res.headers.get("x-resolved-by")).toBe("none");
+    expect(res.payload).toEqual({ movies: [] });
+  });
+});

@@ -6,6 +6,10 @@ import {
 } from "../config.js";
 import { fetchWithTimeout, bestEffort } from "../utils/http.js";
 import { getLanguageCodes, getGenreIds } from "../utils/languageMap.js";
+import {
+  splitRefinementQuery,
+  extractContentTokens,
+} from "../utils/queryParser.js";
 import type {
   ChatMessage,
   StructuredParams,
@@ -222,13 +226,18 @@ function parseJsonObjectSafe(
 
 export async function callGroqWithFallback(
   userQuery: string,
-  structuredParams: StructuredParams | null
+  structuredParams: StructuredParams | null,
+  excludedTitles: string[] = []
 ): Promise<AiSuggestion[]> {
   log.debug(
     `[AI] Processing Single-Pass Search: "${userQuery.substring(0, 50)}..."`
   );
   try {
-    const results = await makeGroqRequest(userQuery, structuredParams);
+    const results = await makeGroqRequest(
+      userQuery,
+      structuredParams,
+      excludedTitles
+    );
     return results || [];
   } catch (e: any) {
     log.error({ err: String(e.message) }, "[AI] Single-Pass Request failed:");
@@ -291,12 +300,20 @@ async function fetchDDGLite(query: string): Promise<string> {
     while ((titleMatch = titleRegex.exec(html)) !== null) {
       snippetMatch = snippetRegex.exec(html);
       if (snippetMatch) {
-        results.push(
-          `[Web] ${titleMatch[1].trim()}: ${snippetMatch[1].replace(/<[^>]*>?/gm, "").trim()}`
-        );
+        const titleText = titleMatch[1].trim();
+        const snippetText = snippetMatch[1].replace(/<[^>]*>?/gm, "").trim();
+        results.push(`[Web] ${titleText}: ${snippetText}`);
       }
     }
-    return results.slice(0, 3).join("\n");
+    const cleanResults = results.filter(
+      (entry) =>
+        !/\b(explained in hindi|movie explanation|film\/movie explained)\b/i.test(
+          entry
+        )
+    );
+    return (cleanResults.length > 0 ? cleanResults : results)
+      .slice(0, 3)
+      .join("\n");
   } catch (e: any) {
     log.warn({ err: String(e.message) }, "[Search] DDG Lite fetch failed:");
     return "";
@@ -429,17 +446,25 @@ async function fetchKeywordMatchedDiscover(
   mediaTypes: MediaType[]
 ): Promise<string> {
   try {
-    const keywordSearchUrl = `https://api.themoviedb.org/3/search/keyword?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(plotKeywords)}&page=1`;
-    const keywordRes = await fetchWithTimeout(
-      keywordSearchUrl,
-      GROUNDING_SOURCE_TIMEOUT_MS
-    );
-    if (!keywordRes.ok) return "";
+    const searchTerms = extractContentTokens(plotKeywords, 3);
+    if (searchTerms.length === 0) return "";
 
-    const keywordData = (await keywordRes.json()) as {
-      results?: { id: number; name: string }[];
-    };
-    const keywordIds = (keywordData.results || []).slice(0, 3).map((k) => k.id);
+    const keywordIdLists = await Promise.all(
+      searchTerms.map(async (term) => {
+        const keywordSearchUrl = `https://api.themoviedb.org/3/search/keyword?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(term)}&page=1`;
+        const keywordRes = await fetchWithTimeout(
+          keywordSearchUrl,
+          GROUNDING_SOURCE_TIMEOUT_MS
+        );
+        if (!keywordRes.ok) return [];
+        const keywordData = (await keywordRes.json()) as {
+          results?: { id: number; name: string }[];
+        };
+        return (keywordData.results || []).slice(0, 2).map((k) => k.id);
+      })
+    );
+
+    const keywordIds = Array.from(new Set(keywordIdLists.flat())).slice(0, 4);
     if (keywordIds.length === 0) return "";
 
     const withKeywords = keywordIds.join("|");
@@ -493,21 +518,20 @@ async function getStableContext(
   structuredParams: StructuredParams | null = null
 ): Promise<string> {
   const params = structuredParams || getDefaultParams();
+  const { baseQuery } = splitRefinementQuery(userQuery);
   // Umbrella terms such as "south indian" cover four industries, so this can
   // return several codes. The first is used where a single value is required.
   const languageCodes = getLanguageCodes(params.language || "");
   const languageCode = languageCodes[0] || null;
   const genreIds = getGenreIds(params.genres);
 
-  // Build a smarter keyword string from structured params
+  // Build a smarter keyword string from structured params (excluding synthetic mood tags)
   const keywordParts: string[] = [];
   if (params.language) keywordParts.push(params.language);
   if (params.actors.length > 0) keywordParts.push(params.actors[0]);
   if (params.plot_keywords) keywordParts.push(params.plot_keywords);
   if (params.genres.length > 0) keywordParts.push(params.genres[0]);
-  if (params.mood_tags.length > 0)
-    keywordParts.push(params.mood_tags[0].replace(/-/g, " "));
-  const keywords = keywordParts.length > 0 ? keywordParts.join(" ") : userQuery;
+  const keywords = keywordParts.length > 0 ? keywordParts.join(" ") : baseQuery;
 
   const wikiUrl = (q: string) =>
     `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&format=json&origin=*&srlimit=3`;
@@ -551,7 +575,7 @@ async function getStableContext(
           formatWiki(
             (await (
               await fetchWithTimeout(
-                wikiUrl(userQuery),
+                wikiUrl(baseQuery),
                 GROUNDING_SOURCE_TIMEOUT_MS
               )
             ).json()) as WikiSearchResponse
@@ -560,12 +584,19 @@ async function getStableContext(
     );
   }
 
-  if (sourceEnabled("tmdb")) {
+  // TMDB /search/multi only matches title/person names, so long plot sentences
+  // always return 0 results and waste latency.
+  const canQueryTmdbMulti =
+    keywords.split(/\s+/).length <= 4 ||
+    params.actors.length > 0 ||
+    params.directors.length > 0;
+  if (sourceEnabled("tmdb") && canQueryTmdbMulti) {
+    const tmdbQuery = params.actors[0] || params.directors[0] || keywords;
     sources.push({
       label: "tmdb-multi",
       run: async () => {
         const res = await fetchWithTimeout(
-          `https://api.themoviedb.org/3/search/multi?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(keywords)}&language=en-US&page=1`,
+          `https://api.themoviedb.org/3/search/multi?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(tmdbQuery)}&language=en-US&page=1`,
           GROUNDING_SOURCE_TIMEOUT_MS
         );
         const data = (await res.json()) as TmdbPaginatedResponse;
@@ -584,7 +615,7 @@ async function getStableContext(
   if (sourceEnabled("ddg")) {
     sources.push({
       label: "ddg",
-      run: () => fetchDDGLite(userQuery),
+      run: () => fetchDDGLite(baseQuery),
     });
   }
 
@@ -851,7 +882,8 @@ export async function callGroqRecommend(
 
 async function makeGroqRequest(
   userQuery: string,
-  structuredParams: StructuredParams | null = null
+  structuredParams: StructuredParams | null = null,
+  excludedTitles: string[] = []
 ): Promise<AiSuggestion[]> {
   const params = structuredParams || getDefaultParams();
   const externalContext = await getStableContext(userQuery, params);
@@ -919,7 +951,11 @@ async function makeGroqRequest(
     5. **ACTOR LOCK**: If actors are specified, every returned title MUST feature that actor in a significant role. Cross-reference with the actor filmography hints provided.
     6. **MEDIA TYPE**: Return both movies and TV shows unless the user specifically asks for one type. Use the "media_type" field correctly ("movie" or "tv").
     7. **PLOT PRECISION**: Match the SPECIFIC plot elements described. Do not return movies that share only the genre or general theme. For example, if the user says "recalling childhood love", the movie must specifically be about a character reminiscing about a past childhood love — not just any love story.
-    8. **REGIONAL CINEMA EXPERTISE**: For regional cinema (Marathi, Tamil, Telugu, etc.), consider less mainstream titles that match the plot precisely, not just the most popular titles in that language.
+    8. **REGIONAL CINEMA & OTT EXPERTISE**: For regional cinema and streaming web series (Hindi, Marathi, Tamil, Telugu, Malayalam, etc., across Disney+ Hotstar, Netflix, Amazon Prime Video, ZEE5, SonyLIV, JioCinema), consider recent and non-mainstream titles that match the plot precisely. Never return generic partial words (e.g. "Future", "Phone") or substitute an English show when another language was requested.${
+      excludedTitles.length > 0
+        ? `\n    9. **EXCLUDED CANDIDATES**: The following titles already failed verification or violated language/media-type constraints—do NOT return them again: ${excludedTitles.join(", ")}.`
+        : ""
+    }
     ${constraintBlock}
     ${resultGuidance}
 
@@ -939,7 +975,7 @@ async function makeGroqRequest(
 
   const content = await groqChat(messages, {
     temperature: 0.1,
-    maxTokens: 2048,
+    maxTokens: 3072,
     responseFormat: {
       type: "json_schema",
       json_schema: {

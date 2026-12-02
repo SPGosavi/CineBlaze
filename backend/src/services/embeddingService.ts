@@ -14,6 +14,23 @@ import { groqEmbed } from "./llm/groq.js";
 
 const log = childLogger("embeddings");
 
+let embeddingModelUnavailable = false;
+
+function isModelUnavailableError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /does not exist|do not have access|model_not_found/i.test(message);
+}
+
+function markEmbeddingUnavailableIfNeeded(error: unknown): void {
+  if (!embeddingModelUnavailable && isModelUnavailableError(error)) {
+    embeddingModelUnavailable = true;
+    log.warn(
+      { err: error instanceof Error ? error.message : String(error) },
+      "Configured embedding model is unavailable; disabling semantic indexing/fallback for this process"
+    );
+  }
+}
+
 function buildEmbeddingText(item: BasicTmdbResult | EnrichedMedia): string {
   const parts: string[] = [
     item.title,
@@ -44,7 +61,7 @@ export async function indexMediaEmbeddings(
   items: (BasicTmdbResult | EnrichedMedia)[],
   source = "search"
 ): Promise<void> {
-  if (!isDatabaseEnabled()) return;
+  if (!isDatabaseEnabled() || embeddingModelUnavailable) return;
   if (!items.length) return;
 
   const unique = Array.from(
@@ -77,8 +94,13 @@ export async function indexMediaEmbeddings(
     });
   });
 
-  const failures = settled.filter((result) => result.status === "rejected");
+  const failures = settled.filter(
+    (result): result is PromiseRejectedResult => result.status === "rejected"
+  );
   if (failures.length > 0) {
+    for (const failure of failures) {
+      markEmbeddingUnavailableIfNeeded(failure.reason);
+    }
     log.debug(
       { failed: failures.length, attempted: unique.length },
       "Some media embeddings failed to index"
@@ -90,11 +112,12 @@ export async function semanticSearchByQuery(
   query: string,
   options: {
     mediaType?: MediaType;
+    languages?: string[];
     limit?: number;
     minSimilarity?: number;
   } = {}
 ): Promise<BasicTmdbResult[]> {
-  if (!isDatabaseEnabled()) return [];
+  if (!isDatabaseEnabled() || embeddingModelUnavailable) return [];
   if (!query.trim()) return [];
 
   try {
@@ -104,6 +127,7 @@ export async function semanticSearchByQuery(
     const rows = await findNearestMediaEmbeddings(embedding, options);
     return rows.map(toBasicResult);
   } catch (error) {
+    markEmbeddingUnavailableIfNeeded(error);
     log.warn({ err: String(error) }, "Semantic search fallback failed");
     return [];
   }
