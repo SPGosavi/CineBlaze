@@ -2,45 +2,25 @@
 
 import SlidingTitle from "@/components/ui/SlidingTitle";
 
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import type { EnrichedMedia, ForYouResponse } from "@cineblaze/shared";
+import type { EnrichedMedia } from "@cineblaze/shared";
 import { useAuthContext } from "@/contexts/AuthContext";
-import api from "@/lib/api";
+import { useForYouContext } from "@/contexts/ForYouContext";
 import { PLACEHOLDER_IMAGE, TMDB_IMAGE_BASE_URL } from "@/lib/constants";
 import Frame from "@/components/ui/Frame";
 import Label from "@/components/ui/Label";
 
 export default function ForYouShelf() {
   const { user, loading } = useAuthContext();
-  const [state, setState] = useState<
-    | { status: "idle" }
-    | { status: "ready"; data: ForYouResponse }
-    | { status: "error" }
-  >({ status: "idle" });
+  const state = useForYouContext();
+  const { ensureLoaded } = state;
 
   useEffect(() => {
-    if (loading) return;
-    if (!user) return;
-
-    let cancelled = false;
-
-    void api
-      .get<ForYouResponse>("/for-you", { params: { count: 10 } })
-      .then((res) => {
-        if (cancelled) return;
-        setState({ status: "ready", data: res.data });
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setState({ status: "error" });
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [loading, user]);
+    if (loading || !user) return;
+    ensureLoaded();
+  }, [loading, user, ensureLoaded]);
 
   if (!user || loading) return null;
 
