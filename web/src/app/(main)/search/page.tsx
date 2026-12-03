@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
-import { Sparkles } from "lucide-react";
+import Image from "next/image";
 import { findMovies } from "@/lib/server-api";
 import { SearchMode, isSearchMode } from "@cineblaze/shared";
 import { sanitizeMediaList } from "@/lib/sanitize";
@@ -156,7 +156,14 @@ export default async function SearchPage(props: PageProps<"/search">) {
     <div className="space-y-8 pb-20 md:pb-8">
       <div className="space-y-6">
         <div className="flex items-center gap-2.5">
-          <Sparkles className="text-accent" size={20} aria-hidden="true" />
+          <Image
+            src="/icons/movie.svg"
+            alt=""
+            width={24}
+            height={24}
+            aria-hidden="true"
+            className="shrink-0"
+          />
           <h1 className="font-display text-2xl font-medium tracking-tight text-ink">
             {query ? `Search: ${query}` : "Search"}
           </h1>
