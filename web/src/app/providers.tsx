@@ -1,6 +1,7 @@
 "use client";
 
 import { AuthProvider } from "@/contexts/AuthContext";
+import { ForYouProvider } from "@/contexts/ForYouContext";
 import { WatchlistProvider } from "@/contexts/WatchlistContext";
 
 /**
@@ -13,7 +14,9 @@ import { WatchlistProvider } from "@/contexts/WatchlistContext";
 export default function Providers({ children }: { children: React.ReactNode }) {
   return (
     <AuthProvider>
-      <WatchlistProvider>{children}</WatchlistProvider>
+      <ForYouProvider>
+        <WatchlistProvider>{children}</WatchlistProvider>
+      </ForYouProvider>
     </AuthProvider>
   );
 }
