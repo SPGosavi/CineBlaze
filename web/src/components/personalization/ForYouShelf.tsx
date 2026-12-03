@@ -4,9 +4,9 @@ import SlidingTitle from "@/components/ui/SlidingTitle";
 
 import { useEffect } from "react";
 import Link from "next/link";
-import type { EnrichedMedia, ForYouResponse } from "@cineblaze/shared";
+import type { EnrichedMedia } from "@cineblaze/shared";
 import { useAuthContext } from "@/contexts/AuthContext";
-import api from "@/lib/api";
+import { useForYouContext } from "@/contexts/ForYouContext";
 import Frame from "@/components/ui/Frame";
 import Poster from "@/components/ui/Poster";
 import Label from "@/components/ui/Label";
