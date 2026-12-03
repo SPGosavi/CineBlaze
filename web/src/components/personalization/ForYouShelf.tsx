@@ -4,12 +4,11 @@ import SlidingTitle from "@/components/ui/SlidingTitle";
 
 import { useEffect } from "react";
 import Link from "next/link";
-import Image from "next/image";
-import type { EnrichedMedia } from "@cineblaze/shared";
+import type { EnrichedMedia, ForYouResponse } from "@cineblaze/shared";
 import { useAuthContext } from "@/contexts/AuthContext";
-import { useForYouContext } from "@/contexts/ForYouContext";
-import { PLACEHOLDER_IMAGE, TMDB_IMAGE_BASE_URL } from "@/lib/constants";
+import api from "@/lib/api";
 import Frame from "@/components/ui/Frame";
+import Poster from "@/components/ui/Poster";
 import Label from "@/components/ui/Label";
 
 export default function ForYouShelf() {
@@ -75,22 +74,17 @@ export default function ForYouShelf() {
 }
 
 function ForYouCard({ item }: { item: EnrichedMedia }) {
-  const src = item.poster_path
-    ? `${TMDB_IMAGE_BASE_URL}${item.poster_path}`
-    : PLACEHOLDER_IMAGE;
-
   return (
     <Link
       href={`/${item.media_type}/${item.id}`}
       className="group w-[140px] shrink-0 space-y-1.5 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 rounded-xl"
     >
       <Frame aspectRatio="poster">
-        <Image
-          src={src}
+        <Poster
+          path={item.poster_path}
           alt={`${item.title} poster`}
-          fill
           sizes="140px"
-          className="object-cover transition-opacity duration-short group-hover:opacity-90"
+          className="transition-opacity duration-short group-hover:opacity-90"
         />
       </Frame>
       <SlidingTitle

@@ -1,6 +1,6 @@
-import Image from "next/image";
-import { LOGIN_POSTERS, TMDB_IMAGE_BASE_URL } from "@/lib/constants";
+import { LOGIN_POSTERS } from "@/lib/constants";
 import Frame from "@/components/ui/Frame";
+import Poster from "@/components/ui/Poster";
 
 /** Splits the pool into `rows` interleaved slices so no row repeats another. */
 function sliceRows(posters: readonly string[], rows: number): string[][] {
@@ -39,13 +39,7 @@ export default function PosterMarquee() {
               className="relative h-56 w-36 shrink-0"
             >
               <Frame aspectRatio="poster">
-                <Image
-                  src={`${TMDB_IMAGE_BASE_URL}${path}`}
-                  alt=""
-                  fill
-                  sizes="144px"
-                  className="object-cover"
-                />
+                <Poster path={path} alt="" sizes="144px" />
               </Frame>
             </div>
           ))}
