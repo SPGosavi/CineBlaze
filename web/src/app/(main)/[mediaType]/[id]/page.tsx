@@ -220,6 +220,7 @@ export default async function MediaDetailPage(
             fill
             priority={false}
             sizes="100vw"
+            unoptimized
             className="scale-125 object-cover opacity-80 blur-3xl"
           />
           <div className="absolute inset-0 bg-gradient-to-b from-paper/30 via-paper/60 to-paper" />
@@ -478,6 +479,7 @@ function ProviderBadge({
         alt=""
         width={18}
         height={18}
+        unoptimized
         className="rounded-full shrink-0"
       />
       <span>{provider.name}</span>
