@@ -45,9 +45,11 @@ describe("Search Page Smoke Test (6B.2)", () => {
     const jsx = await SearchPage(
       props as unknown as Parameters<typeof SearchPage>[0]
     );
-    render(jsx);
+    const { container } = render(jsx);
 
     expect(screen.getByText(/Search: Inception/i)).toBeInTheDocument();
+    const icon = container.querySelector('img[src="/icons/movie.svg"]');
+    expect(icon).toBeInTheDocument();
     expect(screen.getByTestId("search-bar")).toBeInTheDocument();
     expect(screen.getByTestId("search-refinements")).toBeInTheDocument();
   });
