@@ -159,8 +159,8 @@ export default async function SearchPage(props: PageProps<"/search">) {
           <Image
             src="/icons/movie.svg"
             alt=""
-            width={24}
-            height={24}
+            width={28}
+            height={28}
             aria-hidden="true"
             className="shrink-0"
           />
