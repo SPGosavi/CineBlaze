@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="images/logo.png" alt="CineBlaze logo" width="40" height="40" align="absmiddle" />
+  <img src="images/logo.png" alt="CineBlaze logo" width="44" height="44" align="absmiddle" />
   CineBlaze
 </h1>
 
