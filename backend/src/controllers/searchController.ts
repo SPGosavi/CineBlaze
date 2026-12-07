@@ -341,18 +341,38 @@ export const directSearch = async (
   res: Response
 ): Promise<void> => {
   const { query } = directSearchSchema.parse(req.body);
-  const directResults = await searchTmdbDirect(query);
-  const enriched = await enrichWithDeepData(directResults);
   const cacheKey = CacheKeys.directSearch(query);
 
-  await cache.set(cacheKey, { movies: enriched }, 3600);
+  const cached = await cache.get<MoviesResponse>(cacheKey);
+  if (cached) {
+    log.debug(`[Cache] Direct Search Hit: "${query.substring(0, 30)}"`);
+    void recordSearch({
+      userId: req.user?.userId || null,
+      query,
+      resultsCount: cached.movies.length,
+      resolvedBy: "cache",
+      durationMs: 0,
+    });
+    res.setHeader("X-Resolved-By", "cache");
+    res.json(cached);
+    return;
+  }
+
+  const startedAt = Date.now();
+  const directResults = await searchTmdbDirect(query);
+  const enriched = await enrichWithDeepData(directResults);
+
+  // Avoid caching empty results so transient misses do not stick across retries.
+  if (enriched.length > 0) {
+    await cache.set(cacheKey, { movies: enriched }, 3600);
+  }
 
   void recordSearch({
     userId: req.user?.userId || null,
     query,
     resultsCount: enriched.length,
     resolvedBy: "title",
-    durationMs: 0,
+    durationMs: Date.now() - startedAt,
   });
 
   res.setHeader("X-Resolved-By", "title");
