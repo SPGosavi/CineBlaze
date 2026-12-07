@@ -1,4 +1,7 @@
-<h1 align="center">🔥 CineBlaze</h1>
+<h1 align="center">
+  <img src="images/logo.png" alt="CineBlaze logo" width="40" height="40" align="absmiddle" />
+  CineBlaze
+</h1>
 
 <p align="center">
     <a href="https://github.com/SPGosavi/CineBlaze/actions/workflows/ci.yml"><img src="https://github.com/SPGosavi/CineBlaze/actions/workflows/ci.yml/badge.svg" alt="CI Status"></a>
