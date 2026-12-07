@@ -59,7 +59,8 @@ import {
   searchTmdbDirect,
 } from "../services/tmdbService.js";
 import { semanticSearchByQuery } from "../services/embeddingService.js";
-import { findMovies } from "./searchController.js";
+import * as cache from "../cache/index.js";
+import { findMovies, directSearch } from "./searchController.js";
 
 function createMockRes() {
   const headers = new Map<string, string>();
@@ -245,5 +246,45 @@ describe("searchController findMovies", () => {
     expect(
       (res.payload as { movies: Array<{ title: string }> }).movies[0].title
     ).toBe("Taaza Khabar");
+  });
+});
+
+describe("searchController directSearch", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("does not cache empty direct search results", async () => {
+    vi.mocked(searchTmdbDirect).mockResolvedValueOnce([]);
+
+    const req = {
+      body: { query: "unknown title xyz" },
+      user: null,
+    } as unknown as Request;
+    const res = createMockRes();
+
+    await directSearch(req as any, res as unknown as Response);
+
+    expect(cache.set).not.toHaveBeenCalled();
+    expect(res.payload).toEqual({ movies: [] });
+  });
+
+  it("returns cached response on direct search cache hit", async () => {
+    const cachedPayload = {
+      movies: [{ id: 1100, title: "How I Met Your Mother", media_type: "tv" }],
+    };
+    vi.mocked(cache.get).mockResolvedValueOnce(cachedPayload);
+
+    const req = {
+      body: { query: "how i met your mother" },
+      user: null,
+    } as unknown as Request;
+    const res = createMockRes();
+
+    await directSearch(req as any, res as unknown as Response);
+
+    expect(searchTmdbDirect).not.toHaveBeenCalled();
+    expect(res.headers.get("x-resolved-by")).toBe("cache");
+    expect(res.payload).toEqual(cachedPayload);
   });
 });

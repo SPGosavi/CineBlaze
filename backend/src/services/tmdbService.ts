@@ -214,74 +214,149 @@ export function formatBasicTmdbResult(
   };
 }
 
+function toTitleCase(input: string): string {
+  return input.replace(/\S+/g, (word) => {
+    const first = word.charAt(0).toUpperCase();
+    const rest = word.slice(1).toLowerCase();
+    return `${first}${rest}`;
+  });
+}
+
+function extractMediaFromMultiResults(
+  results: TmdbRawResult[] | undefined
+): TmdbRawResult[] {
+  if (!results || results.length === 0) return [];
+
+  const extracted: TmdbRawResult[] = [];
+  for (const item of results) {
+    if (item.media_type === "movie" || item.media_type === "tv") {
+      extracted.push(item);
+    } else if (item.media_type === "person" && (item as any).known_for) {
+      extracted.push(
+        ...((item as any).known_for as any[]).map((m: any) => ({
+          ...m,
+          media_type: m.title ? "movie" : "tv",
+        }))
+      );
+    }
+  }
+  return extracted;
+}
+
+function buildDirectSearchFallbackQueries(searchQuery: string): string[] {
+  const words = searchQuery.split(/\s+/).filter(Boolean);
+  const seen = new Set<string>([searchQuery.toLowerCase()]);
+  const candidates: string[] = [];
+
+  const addCandidate = (q: string) => {
+    const trimmed = q.trim();
+    const key = trimmed.toLowerCase();
+    if (trimmed.length >= 3 && !seen.has(key)) {
+      seen.add(key);
+      candidates.push(trimmed);
+    }
+  };
+
+  if (words.length > 1) {
+    // Drop leading words first (e.g. "Taza khabar" -> "khabar")
+    for (let drop = 1; drop < words.length; drop++) {
+      addCandidate(words.slice(drop).join(" "));
+    }
+    // Drop trailing words (e.g. "Taza khabar" -> "Taza")
+    for (let len = words.length - 1; len >= 1; len--) {
+      addCandidate(words.slice(0, len).join(" "));
+    }
+    // Try longest individual words to survive typos in other words
+    const sortedWords = [...words].sort((a, b) => b.length - a.length);
+    for (const word of sortedWords) {
+      addCandidate(word);
+    }
+  } else if (words.length === 1 && words[0].length >= 5) {
+    // Prefix relaxation for single-word typos (e.g. "Incepton" -> "Incept")
+    const prefixLen = Math.max(3, Math.ceil(words[0].length * 0.65));
+    addCandidate(words[0].slice(0, prefixLen));
+  }
+
+  return candidates.slice(0, 5);
+}
+
 export async function searchTmdbDirect(
   query: string
 ): Promise<BasicTmdbResult[]> {
   try {
-    log.debug(`[TMDB] Direct Search for: "${query}"`);
+    const normalizedInput = query.trim().replace(/\s+/g, " ");
+    log.debug(`[TMDB] Direct Search for: "${normalizedInput}"`);
 
     // Strip generic suffixes/prefixes that confuse TMDB search
-    let cleanedQuery = query
+    let cleanedQuery = normalizedInput
       .replace(/\b(movies?|films?|shows?|series)\b/gi, "")
       .trim();
 
-    if (!cleanedQuery) cleanedQuery = query; // safety fallback
+    if (!cleanedQuery) cleanedQuery = normalizedInput; // safety fallback
 
-    const searchQuery = cleanedQuery !== query ? cleanedQuery : query;
+    const searchQuery =
+      cleanedQuery !== normalizedInput ? cleanedQuery : normalizedInput;
 
-    if (cleanedQuery !== query) {
-      log.debug(`[TMDB] Cleaned query: "${query}" → "${searchQuery}"`);
+    if (cleanedQuery !== normalizedInput) {
+      log.debug(
+        `[TMDB] Cleaned query: "${normalizedInput}" → "${searchQuery}"`
+      );
     }
 
-    const url = `https://api.themoviedb.org/3/search/multi?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(searchQuery)}&language=en-US&page=1`;
-    const data = await fetchTmdb(url);
+    const buildMultiUrl = (q: string) =>
+      `https://api.themoviedb.org/3/search/multi?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(q)}&language=en-US&page=1`;
 
-    let combined: TmdbRawResult[] = [];
-    if (data.results && data.results.length > 0) {
-      for (const item of data.results) {
-        if (item.media_type === "movie" || item.media_type === "tv") {
-          combined.push(item);
-        } else if (item.media_type === "person" && (item as any).known_for) {
-          combined.push(
-            ...((item as any).known_for as any[]).map((m: any) => ({
-              ...m,
-              media_type: m.title ? "movie" : "tv",
-            }))
-          );
-        }
-      }
-    }
+    const data = await fetchTmdb(buildMultiUrl(searchQuery));
+    let combined = extractMediaFromMultiResults(data.results);
 
-    // If no results for the cleaned string, try searching just for potential actor names
-    if (combined.length === 0 && searchQuery.includes(" ")) {
-      const words = searchQuery.split(" ");
-      // Look for word pairs which are likely names (case-insensitive)
-      const names = [];
-      for (let i = 0; i < words.length - 1; i++) {
-        if (words[i].length > 1 && words[i + 1].length > 1) {
-          names.push(`${words[i]} ${words[i + 1]}`);
-        }
-      }
-
-      if (names.length > 0) {
+    // Case-insensitivity fallback: if the raw query returned nothing and differs
+    // from Title Case (e.g. "how i met your mother"), retry with Title Case.
+    if (combined.length === 0) {
+      const titleCased = toTitleCase(searchQuery);
+      if (titleCased !== searchQuery) {
         log.debug(
-          `[TMDB] No results for cleaned query. Trying actor-specific search for: "${names[0]}"`
+          `[TMDB] Retrying direct search with Title Case: "${titleCased}"`
         );
-        const actorUrl = `https://api.themoviedb.org/3/search/multi?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(names[0])}&language=en-US&page=1`;
-        const actorData = await fetchTmdb(actorUrl);
+        const titleData = await fetchTmdb(buildMultiUrl(titleCased));
+        combined = extractMediaFromMultiResults(titleData.results);
+      }
+    }
 
-        if (actorData.results) {
-          for (const item of actorData.results) {
-            if (item.media_type === "person" && (item as any).known_for) {
-              combined.push(
-                ...((item as any).known_for as any[]).map((m: any) => ({
-                  ...m,
-                  media_type: m.title ? "movie" : "tv",
-                }))
-              );
-            }
+    // Spelling / transliteration relaxation fallback:
+    // Query sub-phrases / prefixes and rank candidates against the full query.
+    if (combined.length === 0) {
+      const fallbackQueries = buildDirectSearchFallbackQueries(searchQuery);
+      const fuzzyCandidates: ScoredTmdbResult[] = [];
+
+      for (const subQuery of fallbackQueries) {
+        log.debug(`[TMDB] Direct search spelling fallback: "${subQuery}"`);
+        const subData = await fetchTmdb(buildMultiUrl(subQuery));
+        const subResults = extractMediaFromMultiResults(subData.results);
+
+        for (const item of subResults) {
+          const t = item.title || item.name || "";
+          const ot = item.original_title || item.original_name || "";
+          const score = Math.max(
+            calculateSimilarity(searchQuery, t),
+            calculateSimilarity(searchQuery, ot)
+          );
+          if (score >= 0.55) {
+            fuzzyCandidates.push({
+              ...item,
+              _similarityScore: score,
+            });
           }
         }
+      }
+
+      if (fuzzyCandidates.length > 0) {
+        fuzzyCandidates.sort((a, b) => {
+          if (b._similarityScore !== a._similarityScore) {
+            return b._similarityScore - a._similarityScore;
+          }
+          return (b.vote_average || 0) - (a.vote_average || 0);
+        });
+        combined = fuzzyCandidates;
       }
     }
 
@@ -791,7 +866,7 @@ async function performTmdbSearch(
         if (!data.results || data.results.length === 0) {
           let bestCandidates: ScoredTmdbResult[] | null = null;
 
-          for (let drop = 1; drop < words.length - 1; drop++) {
+          for (let drop = 1; drop < words.length; drop++) {
             const subQuery = words.slice(drop).join(" ");
             if (subQuery.length < 3) break; // Too short to be useful
 

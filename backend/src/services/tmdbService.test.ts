@@ -25,7 +25,11 @@ vi.mock("../utils/http.js", async () => {
 });
 
 import { fetchWithTimeout } from "../utils/http.js";
-import { fetchEnrichedData, isReasonableTitleMatch } from "./tmdbService.js";
+import {
+  fetchEnrichedData,
+  isReasonableTitleMatch,
+  searchTmdbDirect,
+} from "./tmdbService.js";
 
 function jsonResponse(body: unknown, ok = true, status = 200) {
   return {
@@ -147,5 +151,103 @@ describe("tmdbService language and title matching", () => {
     expect(result).not.toBeNull();
     expect(result?.title).toBe("Taaza Khabar");
     expect(result?.original_language).toBe("hi");
+  });
+});
+
+describe("searchTmdbDirect case-insensitivity and spelling relaxation", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("retries with Title Case when lowercase direct search returns empty", async () => {
+    vi.mocked(fetchWithTimeout).mockImplementation(async (url: string) => {
+      const queryParam = new URL(url).searchParams.get("query");
+      if (queryParam === "How I Met Your Mother") {
+        return jsonResponse({
+          results: [
+            {
+              id: 1100,
+              media_type: "tv",
+              name: "How I Met Your Mother",
+              first_air_date: "2005-09-19",
+              original_language: "en",
+              overview: "A father recounts to his children...",
+              poster_path: "/himym.jpg",
+              vote_average: 8.2,
+            },
+          ],
+        });
+      }
+      return jsonResponse({ results: [] });
+    });
+
+    const results = await searchTmdbDirect("how i met your mother");
+    expect(results).toHaveLength(1);
+    expect(results[0].title).toBe("How I Met Your Mother");
+  });
+
+  it("relaxes multi-word spelling mismatches like 'Taza khabar' -> 'Taaza Khabar'", async () => {
+    vi.mocked(fetchWithTimeout).mockImplementation(async (url: string) => {
+      const queryParam = new URL(url).searchParams.get("query");
+      if (queryParam === "khabar") {
+        return jsonResponse({
+          results: [
+            {
+              id: 999,
+              media_type: "movie",
+              title: "Breaking News",
+              release_date: "2010-01-01",
+              original_language: "en",
+              overview: "Unrelated title",
+              poster_path: "/other.jpg",
+              vote_average: 6.0,
+            },
+            {
+              id: 203832,
+              media_type: "tv",
+              name: "Taaza Khabar",
+              first_air_date: "2023-01-05",
+              original_language: "hi",
+              overview: "A caretaker's life changes.",
+              poster_path: "/tk.jpg",
+              vote_average: 7.5,
+            },
+          ],
+        });
+      }
+      return jsonResponse({ results: [] });
+    });
+
+    const results = await searchTmdbDirect("Taza khabar");
+    expect(results).toHaveLength(1);
+    expect(results[0].id).toBe(203832);
+    expect(results[0].title).toBe("Taaza Khabar");
+  });
+
+  it("relaxes single-word spelling mismatches via prefix search", async () => {
+    vi.mocked(fetchWithTimeout).mockImplementation(async (url: string) => {
+      const queryParam = new URL(url).searchParams.get("query");
+      if (queryParam === "Incept") {
+        return jsonResponse({
+          results: [
+            {
+              id: 27205,
+              media_type: "movie",
+              title: "Inception",
+              release_date: "2010-07-15",
+              original_language: "en",
+              overview: "Cobb steals secrets from dreams.",
+              poster_path: "/inception.jpg",
+              vote_average: 8.4,
+            },
+          ],
+        });
+      }
+      return jsonResponse({ results: [] });
+    });
+
+    const results = await searchTmdbDirect("Incepton");
+    expect(results).toHaveLength(1);
+    expect(results[0].title).toBe("Inception");
   });
 });
