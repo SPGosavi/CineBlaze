@@ -55,6 +55,53 @@ export function normalizeL2(vector: number[]): number[] {
   return vector.map((v) => v / norm);
 }
 
+const UNAVAILABLE_MODEL_TTL_MS = 60 * 60 * 1_000;
+const unavailableTargets = new Map<string, number>();
+
+function targetKey(target: Pick<ChatTarget, "provider" | "model">): string {
+  return `${target.provider}:${target.model}`;
+}
+
+function isTargetAvailable(target: ChatTarget, now = Date.now()): boolean {
+  const until = unavailableTargets.get(targetKey(target));
+  if (!until) return true;
+  if (now >= until) {
+    unavailableTargets.delete(targetKey(target));
+    return true;
+  }
+  return false;
+}
+
+function markTargetUnavailable(
+  target: ChatTarget,
+  status: number,
+  message: string
+): void {
+  const isMissingModel =
+    status === 404 || /model_not_found|does not exist|not found/i.test(message);
+  if (!isMissingModel) return;
+
+  unavailableTargets.set(
+    targetKey(target),
+    Date.now() + UNAVAILABLE_MODEL_TTL_MS
+  );
+  log.warn(
+    { provider: target.provider, model: target.model, status },
+    "[LLM] Model unavailable (404/not found) — skipping for 1 hour"
+  );
+}
+
+/** Clears cached unavailable-model entries (for unit tests). */
+export function resetUnavailableTargetsForTests(): void {
+  unavailableTargets.clear();
+}
+
+function filterAvailableTargets(targets: ChatTarget[]): ChatTarget[] {
+  const now = Date.now();
+  const available = targets.filter((t) => isTargetAvailable(t, now));
+  return available.length > 0 ? available : targets;
+}
+
 function buildChatTargets(opts: GroqChatOptions): ChatTarget[] {
   const effectiveProvider = opts.provider || LLM_PROVIDER;
   const hasTools = Boolean(opts.tools && opts.tools.length > 0);
@@ -95,7 +142,7 @@ function buildChatTargets(opts: GroqChatOptions): ChatTarget[] {
   // Tool calls (e.g. Groq built-in browser_search) stay on Groq.
   const geminiKey = GEMINI_API_KEY;
   if (hasTools || !geminiKey) {
-    return groqTargets;
+    return filterAvailableTargets(groqTargets);
   }
 
   const geminiTargets: ChatTarget[] = [GEMINI_MODEL, GEMINI_FALLBACK_MODEL]
@@ -108,10 +155,11 @@ function buildChatTargets(opts: GroqChatOptions): ChatTarget[] {
       supportsReasoningEffort: false,
     }));
 
-  if (effectiveProvider === "groq") {
-    return [...groqTargets, ...geminiTargets];
-  }
-  return [...geminiTargets, ...groqTargets];
+  const combined =
+    effectiveProvider === "groq"
+      ? [...groqTargets, ...geminiTargets]
+      : [...geminiTargets, ...groqTargets];
+  return filterAvailableTargets(combined);
 }
 
 /** Cheap non-cryptographic hash (djb2) used only to correlate log lines for the same query. */
@@ -288,6 +336,7 @@ export async function groqChat(
               `[LLM] failed_generation (${failedGeneration.length} chars, label=${label}): ${failedGeneration.slice(0, 300)}`
             );
           }
+          markTargetUnavailable(target, response.status, message);
           lastError = new Error(message);
 
           if (response.status >= 500 && attempt < GROQ_MAX_RETRIES) {
