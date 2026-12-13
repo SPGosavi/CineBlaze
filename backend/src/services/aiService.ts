@@ -1021,11 +1021,16 @@ async function makeGroqRequest(
     : `2. **NO HINTS AVAILABLE**: External lookups returned nothing for this query. Answer from your own knowledge of cinema.
     3. **DO NOT RETURN AN EMPTY LIST** merely because there are no hints. Return your best match and let the caller verify it. Only return an empty list if the description genuinely matches no film or show you know of.`;
 
+  const now = new Date();
+  const currentDate = now.toISOString().slice(0, 10);
+  const currentYear = now.getFullYear();
+
   const systemPrompt = `You are a world-class cinema historian and movie identification expert, with deep knowledge of regional and international cinema.
+    Today's date is ${currentDate} (current year: ${currentYear}).
     Goal: Identify 1-3 REAL movies or TV shows that match the user's description.
 
     CRITICAL RULES:
-    1. **NO HALLUCINATIONS**: Do not invent titles. Do not return movies with release years in the future (e.g., 2025, 2026) unless they are major confirmed productions.
+    1. **NO HALLUCINATIONS**: Do not invent titles. Do not return unannounced titles with release years after ${currentYear} unless they are major confirmed productions.
     ${hintRules}
     4. **LANGUAGE LOCK**: If a language is specified in the constraints, you MUST ONLY return titles in that language. A Hindi movie is NOT a substitute for a Marathi movie, and vice versa. A Telugu movie is NOT a substitute for a Tamil movie. Different Indian languages are COMPLETELY DIFFERENT film industries with separate actors, directors, and stories. If the constraint names a region rather than a single language (for example "South Indian"), any of that region's languages is acceptable.
     5. **ACTOR LOCK**: If actors are specified, every returned title MUST feature that actor in a significant role. Cross-reference with the actor filmography hints provided.
@@ -1128,7 +1133,12 @@ export async function callGroqBrowserSearch(
     );
   }
 
+  const now = new Date();
+  const currentDate = now.toISOString().slice(0, 10);
+  const currentYear = now.getFullYear();
+
   const systemPrompt = `You are a cinema and OTT series identification expert.
+Today's date is ${currentDate} (current year: ${currentYear}).
 Use the browser_search tool to search Wikipedia/IMDb/OTT news for the real movie or TV series matching the user's description.
 
 CONSTRAINTS:

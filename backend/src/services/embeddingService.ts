@@ -19,10 +19,14 @@ import { groqEmbed } from "./llm/groq.js";
 
 const log = childLogger("embeddings");
 
+const EMBEDDING_RATE_LIMIT_COOLDOWN_MS = 5 * 60 * 1_000;
+
 let embeddingModelUnavailable = false;
+let rateLimitedUntil = 0;
 
 export function isEmbeddingsConfigured(): boolean {
   if (embeddingModelUnavailable || !EMBEDDING_API_URL) return false;
+  if (Date.now() < rateLimitedUntil) return false;
   if (EMBEDDING_API_URL.includes("googleapis.com") && !EMBEDDING_API_KEY) {
     return false;
   }
@@ -36,14 +40,37 @@ function isModelUnavailableError(error: unknown): boolean {
   );
 }
 
-function markEmbeddingUnavailableIfNeeded(error: unknown): void {
+function isRateLimitError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /429|rate limit/i.test(message);
+}
+
+function handleEmbeddingError(error: unknown): void {
   if (!embeddingModelUnavailable && isModelUnavailableError(error)) {
     embeddingModelUnavailable = true;
     log.warn(
       { err: error instanceof Error ? error.message : String(error) },
       "Configured embedding model is unavailable; disabling semantic indexing/fallback for this process"
     );
+    return;
   }
+
+  if (isRateLimitError(error)) {
+    const now = Date.now();
+    if (now >= rateLimitedUntil) {
+      log.warn(
+        { cooldownSeconds: EMBEDDING_RATE_LIMIT_COOLDOWN_MS / 1000 },
+        "Embedding API rate-limited (429); pausing embedding requests temporarily"
+      );
+    }
+    rateLimitedUntil = now + EMBEDDING_RATE_LIMIT_COOLDOWN_MS;
+  }
+}
+
+/** Resets in-memory embedding circuit breakers (for unit tests). */
+export function resetEmbeddingStateForTests(): void {
+  embeddingModelUnavailable = false;
+  rateLimitedUntil = 0;
 }
 
 function buildEmbeddingText(item: BasicTmdbResult | EnrichedMedia): string {
@@ -86,9 +113,17 @@ export async function indexMediaEmbeddings(
   ).slice(0, 12);
 
   const settled = await mapSettledLimit(unique, async (item) => {
-    const embedding = await groqEmbed(buildEmbeddingText(item), {
-      label: "indexMediaEmbeddings",
-    });
+    if (!isEmbeddingsConfigured()) return;
+
+    let embedding: number[];
+    try {
+      embedding = await groqEmbed(buildEmbeddingText(item), {
+        label: "indexMediaEmbeddings",
+      });
+    } catch (error) {
+      handleEmbeddingError(error);
+      throw error;
+    }
 
     if (embedding.length !== EMBEDDING_DIMENSIONS) {
       throw new Error(
@@ -120,7 +155,7 @@ export async function indexMediaEmbeddings(
   );
   if (failures.length > 0) {
     for (const failure of failures) {
-      markEmbeddingUnavailableIfNeeded(failure.reason);
+      handleEmbeddingError(failure.reason);
     }
     log.debug(
       { failed: failures.length, attempted: unique.length },
@@ -151,7 +186,7 @@ export async function semanticSearchByQuery(
     const rows = await findNearestMediaEmbeddings(embedding, options);
     return rows.map(toBasicResult);
   } catch (error) {
-    markEmbeddingUnavailableIfNeeded(error);
+    handleEmbeddingError(error);
     log.warn({ err: String(error) }, "Semantic search fallback failed");
     return [];
   }

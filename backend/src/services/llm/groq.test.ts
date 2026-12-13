@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { groqChat, groqEmbed, normalizeL2 } from "./groq.js";
+import {
+  groqChat,
+  groqEmbed,
+  normalizeL2,
+  resetUnavailableTargetsForTests,
+} from "./groq.js";
 import fetch from "node-fetch";
 
 vi.mock("node-fetch", () => ({
@@ -9,6 +14,7 @@ vi.mock("node-fetch", () => ({
 describe("llm/groq service", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetUnavailableTargetsForTests();
   });
 
   it("returns message content on successful chat completion", async () => {
@@ -144,6 +150,39 @@ describe("llm/groq service", () => {
     expect(result).toBe("Fallback succeeded");
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(Date.now() - started).toBeLessThan(1_000);
+  });
+
+  it("remembers 404 models and skips them on subsequent calls", async () => {
+    vi.mocked(fetch)
+      // Call 1: first target 404s, second target succeeds
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        json: async () => ({ error: { message: "Model not found" } }),
+      } as any)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [{ message: { content: "First call ok" } }],
+        }),
+      } as any)
+      // Call 2: should skip the 404 target and hit the working target directly
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [{ message: { content: "Second call ok" } }],
+        }),
+      } as any);
+
+    expect(await groqChat([{ role: "user", content: "One" }])).toBe(
+      "First call ok"
+    );
+    expect(await groqChat([{ role: "user", content: "Two" }])).toBe(
+      "Second call ok"
+    );
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 
   it("L2-normalizes embedding vectors and rejects unconfigured embedding requests", async () => {
