@@ -1,4 +1,4 @@
-import { REDIS_URL } from "../config.js";
+import { REDIS_CA_CERT, REDIS_URL } from "../config.js";
 import { childLogger } from "../utils/logger.js";
 import { MemoryCacheStore } from "./memoryStore.js";
 import { RedisCacheStore } from "./redisStore.js";
@@ -11,7 +11,7 @@ import {
 const log = childLogger("cache");
 
 const store: CacheStore = REDIS_URL
-  ? new RedisCacheStore(REDIS_URL)
+  ? new RedisCacheStore(REDIS_URL, REDIS_CA_CERT)
   : new MemoryCacheStore();
 
 log.info(

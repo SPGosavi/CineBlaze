@@ -73,8 +73,31 @@ export const DATABASE_SSL_REQUIRED =
       ? false
       : IS_PRODUCTION || (!!DATABASE_URL && !isLocalDatabaseUrl(DATABASE_URL));
 
-/** Redis connection string. `rediss://` for Upstash and other TLS providers. */
-export const REDIS_URL = process.env.REDIS_URL || null;
+export function normalizePemEnv(raw: string | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) return null;
+
+  if (trimmed.includes("-----BEGIN")) {
+    return trimmed.replace(/\\n/g, "\n");
+  }
+
+  // Support base64-encoded PEM certs when PaaS env var UIs strip newlines.
+  const decoded = Buffer.from(trimmed, "base64").toString("utf8").trim();
+  if (decoded.includes("-----BEGIN")) {
+    return decoded;
+  }
+
+  return trimmed;
+}
+
+/** Redis/Valkey connection string. `rediss://` or `valkeys://` for TLS providers. */
+export const REDIS_URL = process.env.REDIS_URL?.trim() || null;
+
+/**
+ * Optional PEM CA certificate for Redis/Valkey providers using a private CA
+ * (e.g. Aiven for Valkey). Accepts raw PEM, `\n`-escaped PEM, or base64 PEM.
+ */
+export const REDIS_CA_CERT = normalizePemEnv(process.env.REDIS_CA_CERT);
 
 /**
  * Firebase project id, used to verify ID tokens.

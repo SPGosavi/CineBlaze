@@ -1,8 +1,54 @@
-import { Redis } from "ioredis";
+import { Redis, type RedisOptions } from "ioredis";
 import type { CacheEnvelope, CacheStore } from "./store.js";
 import { childLogger } from "../utils/logger.js";
 
 const log = childLogger("cache:redis");
+
+/**
+ * Normalizes `valkey://` / `valkeys://` URIs (e.g. from Aiven) to `redis://` /
+ * `rediss://`, which `ioredis` expects.
+ */
+export function normalizeRedisUrl(url: string): string {
+  const trimmed = url.trim();
+  if (trimmed.startsWith("valkeys://")) {
+    return `rediss://${trimmed.slice("valkeys://".length)}`;
+  }
+  if (trimmed.startsWith("valkey://")) {
+    return `redis://${trimmed.slice("valkey://".length)}`;
+  }
+  return trimmed;
+}
+
+/**
+ * Builds `ioredis` connection options, attaching a custom CA certificate for
+ * TLS (`rediss://`) connections when provided (e.g. Aiven project CA).
+ */
+export function buildRedisOptions(
+  url: string,
+  caCert?: string | null
+): RedisOptions {
+  const options: RedisOptions = {
+    // Bound how long a request can wait on a sick Redis. Without a cap,
+    // ioredis retries indefinitely and a cache lookup becomes slower than
+    // the upstream call it exists to avoid.
+    maxRetriesPerRequest: 2,
+    connectTimeout: 5_000,
+    // Fail commands immediately while disconnected instead of queueing them
+    // to be replayed later — a queued GET resolving after the response has
+    // been sent is worse than a miss.
+    enableOfflineQueue: false,
+    retryStrategy: (times) => Math.min(times * 500, 5_000),
+  };
+
+  if (caCert && normalizeRedisUrl(url).startsWith("rediss://")) {
+    options.tls = {
+      ca: [caCert],
+      rejectUnauthorized: true,
+    };
+  }
+
+  return options;
+}
 
 /**
  * Redis-backed cache.
@@ -22,19 +68,12 @@ export class RedisCacheStore implements CacheStore {
   /** Avoids logging the same connection failure on every single request. */
   private lastErrorLoggedAt = 0;
 
-  constructor(url: string) {
-    this.client = new Redis(url, {
-      // Bound how long a request can wait on a sick Redis. Without a cap,
-      // ioredis retries indefinitely and a cache lookup becomes slower than
-      // the upstream call it exists to avoid.
-      maxRetriesPerRequest: 2,
-      connectTimeout: 5_000,
-      // Fail commands immediately while disconnected instead of queueing them
-      // to be replayed later — a queued GET resolving after the response has
-      // been sent is worse than a miss.
-      enableOfflineQueue: false,
-      retryStrategy: (times) => Math.min(times * 500, 5_000),
-    });
+  constructor(url: string, caCert?: string | null) {
+    const normalizedUrl = normalizeRedisUrl(url);
+    this.client = new Redis(
+      normalizedUrl,
+      buildRedisOptions(normalizedUrl, caCert)
+    );
 
     this.client.on("ready", () => {
       this.healthy = true;
