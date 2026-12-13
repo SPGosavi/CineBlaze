@@ -47,5 +47,19 @@ export function requestLogger(
     }
   });
 
+  res.on("close", () => {
+    if (res.writableEnded) return;
+    const durationMs = Number(process.hrtime.bigint() - startedAt) / 1_000_000;
+    logger.warn(
+      {
+        method: req.method,
+        route: req.path,
+        durationMs: Math.round(durationMs),
+        uid: req.user?.uid,
+      },
+      "Request aborted by client"
+    );
+  });
+
   next();
 }
