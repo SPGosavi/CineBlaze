@@ -1,4 +1,3 @@
-import fetch from "node-fetch";
 import {
   EMBEDDING_API_KEY,
   EMBEDDING_API_URL,
@@ -14,8 +13,12 @@ import {
   GROQ_FALLBACK_MODEL,
   GROQ_MAX_RETRIES,
   GROQ_REASONING_EFFORT,
+  LLM_MAX_RETRY_WAIT_MS,
   LLM_PROVIDER,
+  LLM_TIMEOUT_MS,
+  LLM_TOTAL_TIMEOUT_MS,
 } from "../../config.js";
+import { fetchWithTimeout } from "../../utils/http.js";
 import { sleep, backoffDelay } from "../../utils/retry.js";
 import { childLogger } from "../../utils/logger.js";
 import type {
@@ -120,8 +123,44 @@ function hashString(str: string): string {
   return (hash >>> 0).toString(16);
 }
 
-function logGroqCall(info: Record<string, unknown>): void {
+function logGroqCall(info: Record<string, unknown>, isError = false): void {
+  if (isError) {
+    log.warn(info, "[LLM] Request issue");
+    return;
+  }
   log.debug({ payload: JSON.stringify(info) }, `[Groq]`);
+}
+
+function getAttemptTimeoutMs(deadlineMs: number): number | null {
+  const remaining = deadlineMs - Date.now();
+  if (remaining <= 0) return null;
+  return Math.min(LLM_TIMEOUT_MS, remaining);
+}
+
+/**
+ * Returns how many ms to sleep before retrying a 429, or `null` when we
+ * should fail over to the next model/provider instead of sleeping.
+ */
+function resolveRateLimitWaitMs(
+  retryAfterHeader: string | null,
+  attempt: number,
+  hasFallbackTarget: boolean,
+  deadlineMs: number
+): number | null {
+  const remaining = deadlineMs - Date.now();
+  if (remaining <= 0) return null;
+
+  const parsedHeader = Number(retryAfterHeader);
+  const hasExplicitDelay = Number.isFinite(parsedHeader) && parsedHeader > 0;
+  const requestedMs = hasExplicitDelay
+    ? parsedHeader * 1000
+    : backoffDelay(attempt);
+
+  if (requestedMs > LLM_MAX_RETRY_WAIT_MS && hasFallbackTarget) {
+    return null;
+  }
+
+  return Math.min(requestedMs, LLM_MAX_RETRY_WAIT_MS, remaining);
 }
 
 /**
@@ -145,11 +184,23 @@ export async function groqChat(
   const queryHash = hashString(lastUserMessage);
 
   const targets = buildChatTargets(opts);
+  const deadlineMs = Date.now() + LLM_TOTAL_TIMEOUT_MS;
   let lastError: Error | undefined;
 
-  for (const target of targets) {
+  for (let targetIndex = 0; targetIndex < targets.length; targetIndex++) {
+    const target = targets[targetIndex];
     const { model } = target;
+    const hasFallbackTarget = targetIndex < targets.length - 1;
+
     for (let attempt = 1; attempt <= GROQ_MAX_RETRIES; attempt++) {
+      const attemptTimeoutMs = getAttemptTimeoutMs(deadlineMs);
+      if (attemptTimeoutMs === null) {
+        throw (
+          lastError ||
+          new Error(`LLM total timeout (${LLM_TOTAL_TIMEOUT_MS}ms) exceeded`)
+        );
+      }
+
       const start = Date.now();
       try {
         const body: any = {
@@ -169,7 +220,7 @@ export async function groqChat(
           body.reasoning_effort = reasoningEffort;
         }
 
-        const response = await fetch(target.url, {
+        const response = await fetchWithTimeout(target.url, attemptTimeoutMs, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -181,26 +232,32 @@ export async function groqChat(
         const latencyMs = Date.now() - start;
 
         if (response.status === 429) {
-          const retryAfterHeader = Number(response.headers.get("retry-after"));
-          const waitMs =
-            Number.isFinite(retryAfterHeader) && retryAfterHeader > 0
-              ? retryAfterHeader * 1000
-              : backoffDelay(attempt);
-          logGroqCall({
-            provider: target.provider,
-            label,
-            model,
-            attempt,
-            latencyMs,
-            status: 429,
-            queryHash,
-          });
+          logGroqCall(
+            {
+              provider: target.provider,
+              label,
+              model,
+              attempt,
+              latencyMs,
+              status: 429,
+              queryHash,
+            },
+            true
+          );
           lastError = new Error(
             `${target.provider} API rate limit (429) exceeded`
           );
           if (attempt < GROQ_MAX_RETRIES) {
-            await sleep(waitMs);
-            continue;
+            const waitMs = resolveRateLimitWaitMs(
+              response.headers.get("retry-after"),
+              attempt,
+              hasFallbackTarget,
+              deadlineMs
+            );
+            if (waitMs !== null) {
+              await sleep(waitMs);
+              continue;
+            }
           }
           break;
         }
@@ -213,16 +270,19 @@ export async function groqChat(
             errorBody.error?.message ||
             `${target.provider} API error: ${response.status}`;
           const failedGeneration = errorBody.error?.failed_generation;
-          logGroqCall({
-            provider: target.provider,
-            label,
-            model,
-            attempt,
-            latencyMs,
-            status: response.status,
-            error: message,
-            queryHash,
-          });
+          logGroqCall(
+            {
+              provider: target.provider,
+              label,
+              model,
+              attempt,
+              latencyMs,
+              status: response.status,
+              error: message,
+              queryHash,
+            },
+            true
+          );
           if (failedGeneration) {
             log.warn(
               `[LLM] failed_generation (${failedGeneration.length} chars, label=${label}): ${failedGeneration.slice(0, 300)}`
@@ -231,8 +291,14 @@ export async function groqChat(
           lastError = new Error(message);
 
           if (response.status >= 500 && attempt < GROQ_MAX_RETRIES) {
-            await sleep(backoffDelay(attempt));
-            continue;
+            const sleepMs = Math.min(
+              backoffDelay(attempt),
+              Math.max(0, deadlineMs - Date.now())
+            );
+            if (sleepMs > 0) {
+              await sleep(sleepMs);
+              continue;
+            }
           }
           break;
         }
@@ -274,19 +340,28 @@ export async function groqChat(
         return content;
       } catch (e: any) {
         const latencyMs = Date.now() - start;
-        logGroqCall({
-          provider: target.provider,
-          label,
-          model,
-          attempt,
-          latencyMs,
-          error: e.message,
-          queryHash,
-        });
+        logGroqCall(
+          {
+            provider: target.provider,
+            label,
+            model,
+            attempt,
+            latencyMs,
+            error: e.message,
+            queryHash,
+          },
+          true
+        );
         lastError = e;
         if (attempt < GROQ_MAX_RETRIES) {
-          await sleep(backoffDelay(attempt));
-          continue;
+          const sleepMs = Math.min(
+            backoffDelay(attempt),
+            Math.max(0, deadlineMs - Date.now())
+          );
+          if (sleepMs > 0) {
+            await sleep(sleepMs);
+            continue;
+          }
         }
       }
     }
@@ -320,7 +395,19 @@ export async function groqEmbed(
     (EMBEDDING_API_URL.includes("googleapis.com") ||
       /gemini-embedding|text-embedding-3/i.test(model));
 
+  const deadlineMs = Date.now() + LLM_TOTAL_TIMEOUT_MS;
+
   for (let attempt = 1; attempt <= GROQ_MAX_RETRIES; attempt++) {
+    const attemptTimeoutMs = getAttemptTimeoutMs(deadlineMs);
+    if (attemptTimeoutMs === null) {
+      throw (
+        lastError ||
+        new Error(
+          `Embedding total timeout (${LLM_TOTAL_TIMEOUT_MS}ms) exceeded`
+        )
+      );
+    }
+
     const start = Date.now();
     try {
       const headers: Record<string, string> = {
@@ -335,32 +422,42 @@ export async function groqEmbed(
         payload.dimensions = dimensions;
       }
 
-      const response = await fetch(EMBEDDING_API_URL, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(payload),
-      });
+      const response = await fetchWithTimeout(
+        EMBEDDING_API_URL,
+        attemptTimeoutMs,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify(payload),
+        }
+      );
 
       const latencyMs = Date.now() - start;
 
       if (response.status === 429) {
-        const retryAfterHeader = Number(response.headers.get("retry-after"));
-        const waitMs =
-          Number.isFinite(retryAfterHeader) && retryAfterHeader > 0
-            ? retryAfterHeader * 1000
-            : backoffDelay(attempt);
-        logGroqCall({
-          label,
-          model,
-          attempt,
-          latencyMs,
-          status: 429,
-          queryHash,
-        });
+        logGroqCall(
+          {
+            label,
+            model,
+            attempt,
+            latencyMs,
+            status: 429,
+            queryHash,
+          },
+          true
+        );
         lastError = new Error("Embedding API rate limit (429) exceeded");
         if (attempt < GROQ_MAX_RETRIES) {
-          await sleep(waitMs);
-          continue;
+          const waitMs = resolveRateLimitWaitMs(
+            response.headers.get("retry-after"),
+            attempt,
+            false,
+            deadlineMs
+          );
+          if (waitMs !== null) {
+            await sleep(waitMs);
+            continue;
+          }
         }
         break;
       }
@@ -372,19 +469,28 @@ export async function groqEmbed(
         const message =
           errorBody.error?.message ||
           `Embeddings API error: ${response.status}`;
-        logGroqCall({
-          label,
-          model,
-          attempt,
-          latencyMs,
-          status: response.status,
-          error: message,
-          queryHash,
-        });
+        logGroqCall(
+          {
+            label,
+            model,
+            attempt,
+            latencyMs,
+            status: response.status,
+            error: message,
+            queryHash,
+          },
+          true
+        );
         lastError = new Error(message);
         if (response.status >= 500 && attempt < GROQ_MAX_RETRIES) {
-          await sleep(backoffDelay(attempt));
-          continue;
+          const sleepMs = Math.min(
+            backoffDelay(attempt),
+            Math.max(0, deadlineMs - Date.now())
+          );
+          if (sleepMs > 0) {
+            await sleep(sleepMs);
+            continue;
+          }
         }
         break;
       }
@@ -410,18 +516,27 @@ export async function groqEmbed(
     } catch (e: unknown) {
       const latencyMs = Date.now() - start;
       const error = e as Error;
-      logGroqCall({
-        label,
-        model,
-        attempt,
-        latencyMs,
-        error: error.message,
-        queryHash,
-      });
+      logGroqCall(
+        {
+          label,
+          model,
+          attempt,
+          latencyMs,
+          error: error.message,
+          queryHash,
+        },
+        true
+      );
       lastError = error;
       if (attempt < GROQ_MAX_RETRIES) {
-        await sleep(backoffDelay(attempt));
-        continue;
+        const sleepMs = Math.min(
+          backoffDelay(attempt),
+          Math.max(0, deadlineMs - Date.now())
+        );
+        if (sleepMs > 0) {
+          await sleep(sleepMs);
+          continue;
+        }
       }
     }
   }

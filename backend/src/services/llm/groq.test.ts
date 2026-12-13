@@ -105,6 +105,47 @@ describe("llm/groq service", () => {
     expect(sent.response_format).toBeUndefined();
   });
 
+  it("attaches an AbortSignal timeout to LLM fetch calls", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [{ message: { content: "ok" } }],
+      }),
+    } as any);
+
+    await groqChat([{ role: "user", content: "Hello" }]);
+
+    const [, init] = vi.mocked(fetch).mock.calls[0] as [
+      string,
+      { signal?: AbortSignal },
+    ];
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("fails over immediately to the fallback target when 429 retry-after exceeds max wait", async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        headers: { get: () => "60" },
+        text: async () => "Too Many Requests",
+      } as any)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [{ message: { content: "Fallback succeeded" } }],
+        }),
+      } as any);
+
+    const started = Date.now();
+    const result = await groqChat([{ role: "user", content: "Hello" }]);
+    expect(result).toBe("Fallback succeeded");
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+
   it("L2-normalizes embedding vectors and rejects unconfigured embedding requests", async () => {
     const normalized = normalizeL2([3, 4]);
     expect(normalized[0]).toBeCloseTo(0.6, 5);

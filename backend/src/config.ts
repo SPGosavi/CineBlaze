@@ -150,6 +150,11 @@ export const GROQ_MODEL = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
 export const GROQ_FALLBACK_MODEL =
   process.env.GROQ_FALLBACK_MODEL || "qwen/qwen3.8-27b";
 export const GROQ_MAX_RETRIES = Number(process.env.GROQ_MAX_RETRIES) || 3;
+export const LLM_TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS) || 25_000;
+export const LLM_MAX_RETRY_WAIT_MS =
+  Number(process.env.LLM_MAX_RETRY_WAIT_MS) || 5_000;
+export const LLM_TOTAL_TIMEOUT_MS =
+  Number(process.env.LLM_TOTAL_TIMEOUT_MS) || 45_000;
 
 /**
  * Built-in Groq `browser_search` tool fallback for obscure/recent titles
