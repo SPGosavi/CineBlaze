@@ -172,7 +172,22 @@ export const GROQ_MODEL = process.env.GROQ_MODEL || "openai/gpt-oss-120b";
 // Used when the primary model is rate-limited, decommissioned, or returns 5xx errors.
 export const GROQ_FALLBACK_MODEL =
   process.env.GROQ_FALLBACK_MODEL || "qwen/qwen3.8-27b";
-export const GROQ_MAX_RETRIES = Number(process.env.GROQ_MAX_RETRIES) || 3;
+/**
+ * Ordered list of Groq chat models to rotate through before failing over.
+ * Using multiple models spreads traffic across separate 10 RPM / 100 RPD buckets.
+ */
+export const GROQ_MODELS = Array.from(
+  new Set(
+    (
+      process.env.GROQ_MODELS ||
+      `${GROQ_MODEL},${GROQ_FALLBACK_MODEL},openai/gpt-oss-20b`
+    )
+      .split(",")
+      .map((m) => m.trim())
+      .filter(Boolean)
+  )
+);
+export const GROQ_MAX_RETRIES = Number(process.env.GROQ_MAX_RETRIES) || 2;
 export const LLM_TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS) || 25_000;
 export const LLM_MAX_RETRY_WAIT_MS =
   Number(process.env.LLM_MAX_RETRY_WAIT_MS) || 5_000;
@@ -189,17 +204,45 @@ export const GROQ_BROWSER_SEARCH_MODEL =
   process.env.GROQ_BROWSER_SEARCH_MODEL || "openai/gpt-oss-120b";
 
 /**
+ * Whether `extractStructuredParams` and `extractKeywords` spend an extra LLM
+ * call per search. Off by default to preserve free-tier 10 RPM / 100 RPD quota;
+ * local heuristic parsing handles language, genre, media type, mood, and era.
+ */
+export const LLM_EXTRACT_PARAMS = process.env.LLM_EXTRACT_PARAMS === "true";
+export const LLM_EXTRACT_KEYWORDS = process.env.LLM_EXTRACT_KEYWORDS === "true";
+
+/**
+ * Whether `POST /api/get-similar` uses an LLM call instead of TMDB's native
+ * recommendations. Off by default so detail page visits don't drain search RPD.
+ */
+export const AI_SIMILAR_ENABLED = process.env.AI_SIMILAR_ENABLED === "true";
+
+/**
  * Optional Google AI Studio (Gemini free tier) credentials.
  * Exposes an OpenAI-compatible API for both chat completions and 768-dim
  * Matryoshka embeddings (`gemini-embedding-001`).
  */
 export const GEMINI_API_KEY = process.env.GEMINI_API_KEY?.trim() || null;
+export const GEMINI_CHAT_ENABLED = process.env.GEMINI_CHAT_ENABLED !== "false";
 export const GEMINI_API_URL =
   process.env.GEMINI_API_URL ||
   "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
-export const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+export const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 export const GEMINI_FALLBACK_MODEL =
-  process.env.GEMINI_FALLBACK_MODEL || "gemini-2.5-flash-lite";
+  process.env.GEMINI_FALLBACK_MODEL || "gemini-3.8-flash";
+
+/**
+ * Optional third OpenAI-compatible chat provider (e.g. Cerebras, OpenRouter
+ * `:free`, or Mistral) used as a last-resort backup behind Groq/Gemini.
+ */
+export const FALLBACK_LLM_API_URL =
+  process.env.FALLBACK_LLM_API_URL?.trim() || null;
+export const FALLBACK_LLM_API_KEY =
+  process.env.FALLBACK_LLM_API_KEY?.trim() || null;
+export const FALLBACK_LLM_MODEL =
+  process.env.FALLBACK_LLM_MODEL?.trim() || null;
+export const FALLBACK_LLM_PROVIDER =
+  process.env.FALLBACK_LLM_PROVIDER?.trim() || "fallback";
 
 /**
  * LLM provider preference:

@@ -40,6 +40,7 @@ import {
   DirectSearchRequest,
   SearchSelectionRequest,
 } from "../types/index.js";
+import { AI_SIMILAR_ENABLED } from "../config.js";
 import { childLogger } from "../utils/logger.js";
 import {
   recordSearch,
@@ -892,36 +893,38 @@ export const getSimilar = async (
 
     let finalResults: EnrichedMedia[] = [];
 
-    // 1. Try AI with enriched context
-    try {
-      const enrichedData = { genres, overview, cast, director };
-      const recommendations = await callGroqSimilar(
-        title,
-        media_type,
-        year,
-        enrichedData
-      );
-      if (recommendations && recommendations.length > 0) {
-        const enriched = await Promise.all(
-          recommendations.map((item) =>
-            fetchEnrichedData(
-              item.title,
-              item.year?.toString() || "",
-              item.media_type || media_type
+    // 1. Try AI with enriched context when enabled
+    if (AI_SIMILAR_ENABLED) {
+      try {
+        const enrichedData = { genres, overview, cast, director };
+        const recommendations = await callGroqSimilar(
+          title,
+          media_type,
+          year,
+          enrichedData
+        );
+        if (recommendations && recommendations.length > 0) {
+          const enriched = await Promise.all(
+            recommendations.map((item) =>
+              fetchEnrichedData(
+                item.title,
+                item.year?.toString() || "",
+                item.media_type || media_type
+              )
             )
-          )
-        );
-        finalResults = enriched.filter(Boolean) as EnrichedMedia[];
-      }
-    } catch (e: unknown) {
-      const err = e as { status?: number; message?: string };
-      if (err.status === 429) {
-        log.warn(
-          { title, media_type },
-          "[Similar] AI rate-limited (429); falling back to native TMDB."
-        );
-      } else {
-        log.warn("[Similar] AI Service Failed. Falling back to native.");
+          );
+          finalResults = enriched.filter(Boolean) as EnrichedMedia[];
+        }
+      } catch (e: unknown) {
+        const err = e as { status?: number; message?: string };
+        if (err.status === 429) {
+          log.warn(
+            { title, media_type },
+            "[Similar] AI rate-limited (429); falling back to native TMDB."
+          );
+        } else {
+          log.warn("[Similar] AI Service Failed. Falling back to native.");
+        }
       }
     }
 

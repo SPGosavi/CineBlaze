@@ -4,12 +4,20 @@ import {
   GROUNDING_SOURCES,
   GROQ_BROWSER_SEARCH_ENABLED,
   GROQ_BROWSER_SEARCH_MODEL,
+  LLM_EXTRACT_KEYWORDS,
+  LLM_EXTRACT_PARAMS,
   TAVILY_API_KEY,
   TAVILY_TIMEOUT_MS,
   TMDB_API_KEY,
 } from "../config.js";
 import { fetchWithTimeout, bestEffort } from "../utils/http.js";
-import { getLanguageCodes, getGenreIds } from "../utils/languageMap.js";
+import {
+  GENRE_ID_MAP,
+  LANGUAGE_GROUPS,
+  LANGUAGE_MAP,
+  getLanguageCodes,
+  getGenreIds,
+} from "../utils/languageMap.js";
 import {
   splitRefinementQuery,
   extractContentTokens,
@@ -36,6 +44,159 @@ function sourceEnabled(name: string): boolean {
 
 // ─── Structured Parameter Extraction ────────────────────────────────────────
 
+const MOOD_PATTERNS: Array<{ tag: MoodTag; pattern: RegExp }> = [
+  {
+    tag: "dark-mysterious",
+    pattern: /\b(dark|mysterious|noir|gritty|bleak)\b/i,
+  },
+  {
+    tag: "feel-good",
+    pattern: /\b(feel[- ]?good|uplifting|cheerful|cozy|relax)\b/i,
+  },
+  {
+    tag: "mind-bending",
+    pattern: /\b(mind[- ]?bending|twist|psychological|surreal|trippy)\b/i,
+  },
+  {
+    tag: "heartwarming",
+    pattern: /\b(heartwarming|touching|wholesome|emotional)\b/i,
+  },
+  {
+    tag: "intense-thrilling",
+    pattern: /\b(intense|gripping|edge of seat|suspenseful|thriller)\b/i,
+  },
+  { tag: "nostalgic", pattern: /\b(nostalgic|classic|childhood|retro)\b/i },
+  {
+    tag: "adventurous",
+    pattern: /\b(adventure|adventurous|journey|quest|expedition)\b/i,
+  },
+  { tag: "romantic", pattern: /\b(romantic|romance|love story)\b/i },
+  {
+    tag: "thought-provoking",
+    pattern: /\b(thought[- ]?provoking|philosophical|deep)\b/i,
+  },
+  {
+    tag: "funny-lighthearted",
+    pattern: /\b(funny|hilarious|lighthearted|laugh|comedy)\b/i,
+  },
+  {
+    tag: "eerie-unsettling",
+    pattern: /\b(eerie|unsettling|creepy|haunting|spooky)\b/i,
+  },
+  { tag: "epic", pattern: /\b(epic|grand scale|saga)\b/i },
+];
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Deterministic local parameter parser used by default so AI searches don't
+ * burn an extra LLM call before the identification/recommendation pass.
+ */
+export function extractStructuredParamsLocal(query: string): StructuredParams {
+  const { baseQuery, refinements } = splitRefinementQuery(query);
+  const fullText = `${baseQuery} ${refinements.join(" ")}`.trim();
+  const lower = fullText.toLowerCase();
+
+  let language: string | null = null;
+  let stripped = lower;
+
+  const groupKeys = Object.keys(LANGUAGE_GROUPS)
+    .filter((k) => k !== "south")
+    .sort((a, b) => b.length - a.length);
+  for (const key of groupKeys) {
+    const re = new RegExp(`\\b${escapeRegex(key)}\\b`, "i");
+    if (re.test(stripped)) {
+      language = key;
+      stripped = stripped.replace(re, " ");
+      break;
+    }
+  }
+
+  if (!language) {
+    const langKeys = Object.keys(LANGUAGE_MAP).sort(
+      (a, b) => b.length - a.length
+    );
+    for (const key of langKeys) {
+      const re = new RegExp(`\\b${escapeRegex(key)}\\b`, "i");
+      if (re.test(stripped)) {
+        language = key;
+        stripped = stripped.replace(re, " ");
+        break;
+      }
+    }
+  }
+
+  const genres: string[] = [];
+  const genreKeys = Object.keys(GENRE_ID_MAP).sort(
+    (a, b) => b.length - a.length
+  );
+  for (const key of genreKeys) {
+    const re = new RegExp(`\\b${escapeRegex(key)}\\b`, "i");
+    if (re.test(stripped)) {
+      genres.push(key);
+      stripped = stripped.replace(
+        new RegExp(`\\b${escapeRegex(key)}\\b`, "gi"),
+        " "
+      );
+    }
+  }
+
+  const wantsMovie = /\b(movie|movies|film|films)\b/i.test(lower);
+  const wantsTv = /\b(tv|show|shows|series|season|seasons|sitcom)\b/i.test(
+    lower
+  );
+  const media_types: MediaType[] =
+    wantsMovie && !wantsTv
+      ? ["movie"]
+      : wantsTv && !wantsMovie
+        ? ["tv"]
+        : ["movie", "tv"];
+
+  let era: string | null = null;
+  const fullDecade = /\b((?:19|20)\d0)s?\b/i.exec(lower);
+  if (fullDecade) {
+    era = `${fullDecade[1]}s`;
+    stripped = stripped.replace(fullDecade[0], " ");
+  } else {
+    const shortDecade = /\b([3-9]0)s\b/i.exec(lower);
+    if (shortDecade) {
+      era = `19${shortDecade[1]}s`;
+      stripped = stripped.replace(shortDecade[0], " ");
+    } else {
+      const exactYear = /\b(19\d{2}|20\d{2})\b/.exec(lower);
+      if (exactYear) {
+        era = exactYear[1];
+        stripped = stripped.replace(exactYear[0], " ");
+      }
+    }
+  }
+
+  const mood_tags: MoodTag[] = MOOD_PATTERNS.filter((m) =>
+    m.pattern.test(fullText)
+  ).map((m) => m.tag);
+
+  const remainingTokens = extractContentTokens(stripped, 6);
+  const plot_keywords =
+    remainingTokens.length > 0 ? remainingTokens.join(" ") : null;
+  const is_generic =
+    plot_keywords === null &&
+    (Boolean(language) || genres.length > 0 || Boolean(era));
+
+  return {
+    language,
+    genres,
+    actors: [],
+    directors: [],
+    plot_keywords,
+    mood_tags,
+    media_types,
+    era,
+    is_generic,
+  };
+}
+
 /**
  * Decomposes a user's natural-language description into structured fields
  * so downstream search can apply hard constraints (language, actor, genre, etc.)
@@ -43,6 +204,10 @@ function sourceEnabled(name: string): boolean {
 export async function extractStructuredParams(
   query: string
 ): Promise<StructuredParams> {
+  if (!LLM_EXTRACT_PARAMS) {
+    return extractStructuredParamsLocal(query);
+  }
+
   const prompt = `You are a movie/TV query parser. Extract structured parameters from the user's description.
 
 Rules:
@@ -264,6 +429,10 @@ export async function callGroqWithFallback(
 // ─── Keyword Extraction (Fallback) ──────────────────────────────────────────
 
 export async function extractKeywords(query: string): Promise<string> {
+  if (!LLM_EXTRACT_KEYWORDS) {
+    return extractContentTokens(query, 4).join(" ") || query;
+  }
+
   const extractPrompt = `You are a search engine optimization expert.
     Task: Convert a user's movie description into 3-4 specific search terms for TMDB/Wikipedia.
     Focus on: Plot hooks, actors, and genre. Correct misspellings.

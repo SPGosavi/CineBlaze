@@ -18,7 +18,11 @@ vi.mock("./llm/groq.js", () => ({
 
 import { fetchWithTimeout } from "../utils/http.js";
 import { groqChat } from "./llm/groq.js";
-import { callGroqWithFallback, callGroqBrowserSearch } from "./aiService.js";
+import {
+  callGroqWithFallback,
+  callGroqBrowserSearch,
+  extractStructuredParamsLocal,
+} from "./aiService.js";
 
 function jsonResponse(body: unknown, ok = true, status = 200) {
   return {
@@ -133,5 +137,23 @@ describe("aiService grounding and prompt safeguards", () => {
     expect(opts?.tools).toEqual([{ type: "browser_search" }]);
     expect(opts?.responseFormat).toBeNull();
     expect(opts?.provider).toBe("groq");
+  });
+
+  it("extractStructuredParamsLocal extracts language, genre, era, and plot keywords without calling LLM", () => {
+    const plotQuery = extractStructuredParamsLocal("hindi movie about zombies");
+    expect(plotQuery.language).toBe("hindi");
+    expect(plotQuery.media_types).toEqual(["movie"]);
+    expect(plotQuery.plot_keywords).toBe("zombies");
+    expect(plotQuery.is_generic).toBe(false);
+
+    const genericQuery = extractStructuredParamsLocal(
+      "90s bollywood comedy movies"
+    );
+    expect(genericQuery.language).toBe("bollywood");
+    expect(genericQuery.genres).toEqual(["comedy"]);
+    expect(genericQuery.era).toBe("1990s");
+    expect(genericQuery.media_types).toEqual(["movie"]);
+    expect(genericQuery.is_generic).toBe(true);
+    expect(groqChat).not.toHaveBeenCalled();
   });
 });

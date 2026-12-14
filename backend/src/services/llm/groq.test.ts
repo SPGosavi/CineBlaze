@@ -199,7 +199,7 @@ describe("llm/groq service", () => {
     await expect(
       groqChat([{ role: "user", content: "Hello" }], {
         provider: "gemini",
-        model: "gemini-2.5-flash",
+        model: "gemini-3.5-flash-lite",
       })
     ).rejects.toMatchObject({
       status: 429,
@@ -208,6 +208,47 @@ describe("llm/groq service", () => {
 
     // Hard-quota 429 should not waste retries on the same target
     expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("unwraps Google JSON array 429 errors and cools down 'exceeded your current quota' immediately", async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        headers: { get: () => null },
+        text: async () =>
+          JSON.stringify([
+            {
+              error: {
+                code: 429,
+                message:
+                  "You exceeded your current quota, please check your plan and billing details.",
+                details: [
+                  {
+                    violations: [
+                      {
+                        quotaId:
+                          "GenerateRequestsPerDayPerProjectPerModel-FreeTier",
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ]),
+      } as any)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [{ message: { content: "Groq succeeded" } }],
+        }),
+      } as any);
+
+    // First call hits Gemini 429 array error, fails over immediately to Groq
+    const res1 = await groqChat([{ role: "user", content: "Hello" }]);
+    expect(res1).toBe("Groq succeeded");
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it("L2-normalizes embedding vectors and rejects unconfigured embedding requests", async () => {
