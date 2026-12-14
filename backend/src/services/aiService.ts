@@ -137,6 +137,9 @@ Query: "${query}"`;
       is_generic: result.is_generic,
     };
   } catch (e: any) {
+    if ((e as { status?: number })?.status === 429) {
+      throw e;
+    }
     log.warn(
       { err: String(e.message) },
       "[AI] Structured param extraction failed:"

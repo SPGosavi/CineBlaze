@@ -34,6 +34,7 @@ import {
   AiSuggestion,
   StructuredParams,
   MoviesResponse,
+  SimilarResponse,
   EnrichedMedia,
   MediaType,
   DirectSearchRequest,
@@ -509,7 +510,15 @@ export const findMovies = async (
       let structuredParams: StructuredParams | null = null;
       try {
         structuredParams = await extractStructuredParams(description);
-      } catch (e) {
+      } catch (e: unknown) {
+        const err = e as { status?: number };
+        if (err.status === 429) {
+          res.status(429).json({
+            error: "AI service rate limit exceeded. Please try again later.",
+            status: 429,
+          });
+          return;
+        }
         log.warn(
           "[Search] Structured param extraction failed in recommend mode."
         );
@@ -675,7 +684,15 @@ export const findMovies = async (
           return;
         }
       }
-    } catch (e) {
+    } catch (e: unknown) {
+      const err = e as { status?: number };
+      if (err.status === 429) {
+        res.status(429).json({
+          error: "AI service rate limit exceeded. Please try again later.",
+          status: 429,
+        });
+        return;
+      }
       log.warn(
         "[Search] Structured param extraction failed, continuing with basic AI search."
       );
@@ -865,6 +882,14 @@ export const getSimilar = async (
   }
 
   try {
+    const cacheKey = CacheKeys.similar(media_type, title, year);
+    const cached = await cache.get<SimilarResponse>(cacheKey);
+    if (cached) {
+      res.setHeader("X-Cache", "HIT");
+      res.json(cached);
+      return;
+    }
+
     let finalResults: EnrichedMedia[] = [];
 
     // 1. Try AI with enriched context
@@ -891,13 +916,13 @@ export const getSimilar = async (
     } catch (e: unknown) {
       const err = e as { status?: number; message?: string };
       if (err.status === 429) {
-        res.status(429).json({
-          error: "AI service rate limit exceeded. Please try again later.",
-          status: 429,
-        });
-        return;
+        log.warn(
+          { title, media_type },
+          "[Similar] AI rate-limited (429); falling back to native TMDB."
+        );
+      } else {
+        log.warn("[Similar] AI Service Failed. Falling back to native.");
       }
-      log.warn("[Similar] AI Service Failed. Falling back to native.");
     }
 
     // 2. Fallback to Native TMDB if AI failed or returned nothing
@@ -920,6 +945,8 @@ export const getSimilar = async (
         log.debug({ err: String(error) }, "Click-prior ranking skipped");
       }
 
+      await cache.set(cacheKey, { similar: finalResults }, 86_400);
+
       void indexMediaEmbeddings(finalResults, "similar").catch((error) => {
         log.debug(
           { err: String(error) },
@@ -928,6 +955,7 @@ export const getSimilar = async (
       });
     }
 
+    res.setHeader("X-Cache", "MISS");
     res.json({ similar: finalResults });
   } catch (e) {
     log.error(e);

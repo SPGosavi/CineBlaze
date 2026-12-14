@@ -56,7 +56,74 @@ export function normalizeL2(vector: number[]): number[] {
 }
 
 const UNAVAILABLE_MODEL_TTL_MS = 60 * 60 * 1_000;
+const QUOTA_COOLDOWN_MS = 15 * 60 * 1_000;
+const MAX_RATE_LIMIT_COOLDOWN_MS = 5 * 60 * 1_000;
 const unavailableTargets = new Map<string, number>();
+
+type StatusError = Error & { status?: number };
+
+function createStatusError(message: string, status: number): StatusError {
+  const err = new Error(message) as StatusError;
+  err.status = status;
+  return err;
+}
+
+async function readRateLimitDetail(response: {
+  text?: () => Promise<string>;
+  json?: () => Promise<unknown>;
+}): Promise<string> {
+  try {
+    if (typeof response.text === "function") {
+      const raw = (await response.text()).trim();
+      if (!raw) return "";
+      try {
+        const parsed = JSON.parse(raw) as GroqApiError;
+        return (parsed.error?.message || raw).slice(0, 240);
+      } catch {
+        return raw.slice(0, 240);
+      }
+    }
+    if (typeof response.json === "function") {
+      const parsed = (await response.json()) as GroqApiError;
+      return (parsed?.error?.message || "").slice(0, 240);
+    }
+  } catch {
+    // Best-effort detail extraction only
+  }
+  return "";
+}
+
+function markTargetRateLimited(
+  target: ChatTarget,
+  detail: string,
+  retryAfterHeader: string | null
+): void {
+  const isHardQuota = /limit:\s*0|per\s*day|PerDay|daily/i.test(detail);
+  const parsedRetrySec = Number(retryAfterHeader);
+  const retryAfterMs =
+    Number.isFinite(parsedRetrySec) && parsedRetrySec > 0
+      ? parsedRetrySec * 1000
+      : 0;
+
+  if (!isHardQuota && retryAfterMs <= LLM_MAX_RETRY_WAIT_MS) {
+    return;
+  }
+
+  const cooldownMs = isHardQuota
+    ? QUOTA_COOLDOWN_MS
+    : Math.min(Math.max(retryAfterMs, 30_000), MAX_RATE_LIMIT_COOLDOWN_MS);
+
+  unavailableTargets.set(targetKey(target), Date.now() + cooldownMs);
+  log.warn(
+    {
+      provider: target.provider,
+      model: target.model,
+      cooldownSeconds: Math.round(cooldownMs / 1000),
+      reason: detail || undefined,
+    },
+    "[LLM] Cooling down rate-limited target"
+  );
+}
 
 function targetKey(target: Pick<ChatTarget, "provider" | "model">): string {
   return `${target.provider}:${target.model}`;
@@ -233,7 +300,8 @@ export async function groqChat(
 
   const targets = buildChatTargets(opts);
   const deadlineMs = Date.now() + LLM_TOTAL_TIMEOUT_MS;
-  let lastError: Error | undefined;
+  let lastError: StatusError | undefined;
+  let sawRateLimit = false;
 
   for (let targetIndex = 0; targetIndex < targets.length; targetIndex++) {
     const target = targets[targetIndex];
@@ -280,6 +348,10 @@ export async function groqChat(
         const latencyMs = Date.now() - start;
 
         if (response.status === 429) {
+          sawRateLimit = true;
+          const retryAfterHeader =
+            response.headers?.get?.("retry-after") ?? null;
+          const detail = await readRateLimitDetail(response);
           logGroqCall(
             {
               provider: target.provider,
@@ -288,16 +360,19 @@ export async function groqChat(
               attempt,
               latencyMs,
               status: 429,
+              error: detail || undefined,
               queryHash,
             },
             true
           );
-          lastError = new Error(
-            `${target.provider} API rate limit (429) exceeded`
+          lastError = createStatusError(
+            `${target.provider} API rate limit (429) exceeded${detail ? `: ${detail}` : ""}`,
+            429
           );
-          if (attempt < GROQ_MAX_RETRIES) {
+          const isHardQuota = /limit:\s*0|per\s*day|PerDay|daily/i.test(detail);
+          if (!isHardQuota && attempt < GROQ_MAX_RETRIES) {
             const waitMs = resolveRateLimitWaitMs(
-              response.headers.get("retry-after"),
+              retryAfterHeader,
               attempt,
               hasFallbackTarget,
               deadlineMs
@@ -307,6 +382,7 @@ export async function groqChat(
               continue;
             }
           }
+          markTargetRateLimited(target, detail, retryAfterHeader);
           break;
         }
 
@@ -416,6 +492,10 @@ export async function groqChat(
     }
   }
 
+  if (lastError && sawRateLimit && lastError.status !== 429) {
+    lastError.status = 429;
+  }
+
   throw lastError || new Error("LLM request failed for an unknown reason");
 }
 
@@ -484,6 +564,7 @@ export async function groqEmbed(
       const latencyMs = Date.now() - start;
 
       if (response.status === 429) {
+        const detail = await readRateLimitDetail(response);
         logGroqCall(
           {
             label,
@@ -491,14 +572,18 @@ export async function groqEmbed(
             attempt,
             latencyMs,
             status: 429,
+            error: detail || undefined,
             queryHash,
           },
           true
         );
-        lastError = new Error("Embedding API rate limit (429) exceeded");
+        lastError = createStatusError(
+          `Embedding API rate limit (429) exceeded${detail ? `: ${detail}` : ""}`,
+          429
+        );
         if (attempt < GROQ_MAX_RETRIES) {
           const waitMs = resolveRateLimitWaitMs(
-            response.headers.get("retry-after"),
+            response.headers?.get?.("retry-after") ?? null,
             attempt,
             false,
             deadlineMs
