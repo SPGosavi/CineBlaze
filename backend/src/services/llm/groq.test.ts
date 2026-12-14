@@ -199,7 +199,7 @@ describe("llm/groq service", () => {
     await expect(
       groqChat([{ role: "user", content: "Hello" }], {
         provider: "gemini",
-        model: "gemini-2.5-flash",
+        model: "gemini-3.5-flash-lite",
       })
     ).rejects.toMatchObject({
       status: 429,

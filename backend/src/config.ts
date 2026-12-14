@@ -227,9 +227,9 @@ export const GEMINI_CHAT_ENABLED = process.env.GEMINI_CHAT_ENABLED !== "false";
 export const GEMINI_API_URL =
   process.env.GEMINI_API_URL ||
   "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
-export const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+export const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 export const GEMINI_FALLBACK_MODEL =
-  process.env.GEMINI_FALLBACK_MODEL || "gemini-2.5-flash-lite";
+  process.env.GEMINI_FALLBACK_MODEL || "gemini-3.8-flash";
 
 /**
  * Optional third OpenAI-compatible chat provider (e.g. Cerebras, OpenRouter
