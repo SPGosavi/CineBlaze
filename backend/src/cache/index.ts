@@ -46,6 +46,8 @@ export const CacheKeys = {
     imdbId ? `ratings:id:${imdbId}` : `ratings:${title}:${year ?? ""}`,
   forYou: (userId: string, count: number) => `forYou:${userId}:${count}`,
   forYouPrefix: "forYou:",
+  similar: (mediaType: string, title: string, year?: string) =>
+    `similar:${mediaType}:${title.toLowerCase().trim()}:${year ?? ""}`,
 } as const;
 
 /**

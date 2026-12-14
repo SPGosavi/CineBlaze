@@ -12,6 +12,8 @@ vi.mock("../cache/index.js", () => ({
     details: (type: string, id: number) => `details:${type}:${id}`,
     detailsByTitle: (title: string, year?: string, mediaType?: string) =>
       `details:title:${title}:${year ?? ""}:${mediaType ?? ""}`,
+    similar: (type: string, title: string, year?: string) =>
+      `similar:${type}:${title.toLowerCase().trim()}:${year ?? ""}`,
   },
 }));
 
@@ -53,14 +55,16 @@ import {
   extractStructuredParams,
   callGroqWithFallback,
   callGroqBrowserSearch,
+  callGroqSimilar,
 } from "../services/aiService.js";
 import {
   fetchEnrichedData,
+  getNativeTmdbRecommendations,
   searchTmdbDirect,
 } from "../services/tmdbService.js";
 import { semanticSearchByQuery } from "../services/embeddingService.js";
 import * as cache from "../cache/index.js";
-import { findMovies, directSearch } from "./searchController.js";
+import { findMovies, directSearch, getSimilar } from "./searchController.js";
 
 function createMockRes() {
   const headers = new Map<string, string>();
@@ -286,5 +290,82 @@ describe("searchController directSearch", () => {
     expect(searchTmdbDirect).not.toHaveBeenCalled();
     expect(res.headers.get("x-resolved-by")).toBe("cache");
     expect(res.payload).toEqual(cachedPayload);
+  });
+
+  it("returns 429 immediately without running fallback searches when extractStructuredParams hits 429", async () => {
+    const rateLimitError = Object.assign(new Error("Rate limit exceeded"), {
+      status: 429,
+    });
+    vi.mocked(extractStructuredParams).mockRejectedValueOnce(rateLimitError);
+
+    const req = {
+      body: { description: "hindi movie about zombies", mode: "ai" },
+      user: null,
+    } as unknown as Request;
+    const res = createMockRes();
+
+    await findMovies(req, res as unknown as Response);
+
+    expect(res.statusCode).toBe(429);
+    expect(callGroqWithFallback).not.toHaveBeenCalled();
+    expect(callGroqBrowserSearch).not.toHaveBeenCalled();
+    expect(semanticSearchByQuery).not.toHaveBeenCalled();
+  });
+});
+
+describe("searchController getSimilar", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("returns cached similar results when available", async () => {
+    const cached = {
+      similar: [{ id: 101, title: "Stree", media_type: "movie" }],
+    };
+    vi.mocked(cache.get).mockResolvedValueOnce(cached);
+
+    const req = {
+      body: { title: "Go Goa Gone", media_type: "movie", year: "2013" },
+    } as unknown as Request;
+    const res = createMockRes();
+
+    await getSimilar(req, res as unknown as Response);
+
+    expect(callGroqSimilar).not.toHaveBeenCalled();
+    expect(res.headers.get("x-cache")).toBe("HIT");
+    expect(res.payload).toEqual(cached);
+  });
+
+  it("falls back to native TMDB recommendations and caches result when AI hits 429", async () => {
+    const rateLimitError = Object.assign(new Error("429"), { status: 429 });
+    vi.mocked(callGroqSimilar).mockRejectedValueOnce(rateLimitError);
+    vi.mocked(getNativeTmdbRecommendations).mockResolvedValueOnce([
+      {
+        id: 55,
+        title: "Bhool Bhulaiyaa",
+        media_type: "movie",
+        release_date: "2007-10-12",
+        overview: "Horror comedy",
+        poster_path: "/bb.jpg",
+        vote_average: 7.4,
+      },
+    ]);
+
+    const req = {
+      body: { title: "Go Goa Gone", media_type: "movie", year: "2013" },
+    } as unknown as Request;
+    const res = createMockRes();
+
+    await getSimilar(req, res as unknown as Response);
+
+    expect(res.statusCode).toBe(200);
+    expect(getNativeTmdbRecommendations).toHaveBeenCalledTimes(1);
+    expect(cache.set).toHaveBeenCalledWith(
+      "similar:movie:go goa gone:2013",
+      expect.objectContaining({
+        similar: [expect.objectContaining({ title: "Bhool Bhulaiyaa" })],
+      }),
+      86400
+    );
   });
 });

@@ -27,6 +27,8 @@ vi.mock("../cache/index.js", () => ({
       `details:title:${title}:${year ?? ""}:${mediaType ?? ""}`,
     detailsPrefix: "details:",
     ratings: () => `ratings:test`,
+    similar: (type: string, title: string, year?: string) =>
+      `similar:${type}:${title.toLowerCase().trim()}:${year ?? ""}`,
   },
 }));
 

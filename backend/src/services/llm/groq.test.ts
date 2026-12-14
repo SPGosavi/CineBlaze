@@ -185,6 +185,31 @@ describe("llm/groq service", () => {
     expect(fetch).toHaveBeenCalledTimes(3);
   });
 
+  it("attaches status 429 and cools down targets returning hard quota (limit: 0) 429s", async () => {
+    vi.mocked(fetch).mockResolvedValue({
+      ok: false,
+      status: 429,
+      headers: { get: () => null },
+      text: async () =>
+        JSON.stringify({
+          error: { message: "Quota exceeded for metric: limit: 0" },
+        }),
+    } as any);
+
+    await expect(
+      groqChat([{ role: "user", content: "Hello" }], {
+        provider: "gemini",
+        model: "gemini-2.5-flash",
+      })
+    ).rejects.toMatchObject({
+      status: 429,
+      message: expect.stringContaining("limit: 0"),
+    });
+
+    // Hard-quota 429 should not waste retries on the same target
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("L2-normalizes embedding vectors and rejects unconfigured embedding requests", async () => {
     const normalized = normalizeL2([3, 4]);
     expect(normalized[0]).toBeCloseTo(0.6, 5);
