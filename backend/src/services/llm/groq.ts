@@ -3,14 +3,18 @@ import {
   EMBEDDING_API_URL,
   EMBEDDING_DIMENSIONS,
   EMBEDDING_MODEL,
+  FALLBACK_LLM_API_KEY,
+  FALLBACK_LLM_API_URL,
+  FALLBACK_LLM_MODEL,
+  FALLBACK_LLM_PROVIDER,
   GEMINI_API_KEY,
   GEMINI_API_URL,
+  GEMINI_CHAT_ENABLED,
   GEMINI_FALLBACK_MODEL,
   GEMINI_MODEL,
   GROQ_API_KEY,
   GROQ_API_URL,
-  GROQ_MODEL,
-  GROQ_FALLBACK_MODEL,
+  GROQ_MODELS,
   GROQ_MAX_RETRIES,
   GROQ_REASONING_EFFORT,
   LLM_MAX_RETRY_WAIT_MS,
@@ -33,7 +37,7 @@ import { recordEvalGroqCall } from "../../eval/telemetry.js";
 const log = childLogger("llm:groq");
 
 interface ChatTarget {
-  provider: "groq" | "gemini";
+  provider: string;
   url: string;
   apiKey: string;
   model: string;
@@ -58,7 +62,15 @@ export function normalizeL2(vector: number[]): number[] {
 const UNAVAILABLE_MODEL_TTL_MS = 60 * 60 * 1_000;
 const QUOTA_COOLDOWN_MS = 15 * 60 * 1_000;
 const MAX_RATE_LIMIT_COOLDOWN_MS = 5 * 60 * 1_000;
-const unavailableTargets = new Map<string, number>();
+const HARD_QUOTA_REGEX =
+  /exceeded your current quota|limit:\s*0|per\s*day|PerDay|daily/i;
+
+interface TargetSuspension {
+  until: number;
+  kind: "dead" | "cooldown";
+}
+
+const unavailableTargets = new Map<string, TargetSuspension>();
 
 type StatusError = Error & { status?: number };
 
@@ -66,6 +78,36 @@ function createStatusError(message: string, status: number): StatusError {
   const err = new Error(message) as StatusError;
   err.status = status;
   return err;
+}
+
+function extractErrorSummary(payload: unknown): string {
+  const item = Array.isArray(payload) ? payload[0] : payload;
+  if (!item || typeof item !== "object") return "";
+  const errObj = (item as { error?: Record<string, unknown> }).error;
+  if (!errObj) return "";
+
+  const baseMessage =
+    typeof errObj.message === "string" ? errObj.message.trim() : "";
+  const details = Array.isArray(errObj.details) ? errObj.details : [];
+  const quotaHints: string[] = [];
+  for (const detail of details) {
+    if (!detail || typeof detail !== "object") continue;
+    const violations = (detail as { violations?: unknown[] }).violations;
+    if (!Array.isArray(violations)) continue;
+    for (const v of violations) {
+      if (!v || typeof v !== "object") continue;
+      const quotaId = (v as { quotaId?: unknown }).quotaId;
+      const quotaMetric = (v as { quotaMetric?: unknown }).quotaMetric;
+      if (typeof quotaId === "string") quotaHints.push(quotaId);
+      else if (typeof quotaMetric === "string") quotaHints.push(quotaMetric);
+    }
+  }
+
+  const combined =
+    quotaHints.length > 0
+      ? `${baseMessage} [${quotaHints.slice(0, 2).join(", ")}]`
+      : baseMessage;
+  return combined.slice(0, 300);
 }
 
 async function readRateLimitDetail(response: {
@@ -77,15 +119,15 @@ async function readRateLimitDetail(response: {
       const raw = (await response.text()).trim();
       if (!raw) return "";
       try {
-        const parsed = JSON.parse(raw) as GroqApiError;
-        return (parsed.error?.message || raw).slice(0, 240);
+        const parsed = JSON.parse(raw) as unknown;
+        return extractErrorSummary(parsed) || raw.slice(0, 300);
       } catch {
-        return raw.slice(0, 240);
+        return raw.slice(0, 300);
       }
     }
     if (typeof response.json === "function") {
-      const parsed = (await response.json()) as GroqApiError;
-      return (parsed?.error?.message || "").slice(0, 240);
+      const parsed = (await response.json()) as unknown;
+      return extractErrorSummary(parsed);
     }
   } catch {
     // Best-effort detail extraction only
@@ -98,7 +140,7 @@ function markTargetRateLimited(
   detail: string,
   retryAfterHeader: string | null
 ): void {
-  const isHardQuota = /limit:\s*0|per\s*day|PerDay|daily/i.test(detail);
+  const isHardQuota = HARD_QUOTA_REGEX.test(detail);
   const parsedRetrySec = Number(retryAfterHeader);
   const retryAfterMs =
     Number.isFinite(parsedRetrySec) && parsedRetrySec > 0
@@ -113,7 +155,10 @@ function markTargetRateLimited(
     ? QUOTA_COOLDOWN_MS
     : Math.min(Math.max(retryAfterMs, 30_000), MAX_RATE_LIMIT_COOLDOWN_MS);
 
-  unavailableTargets.set(targetKey(target), Date.now() + cooldownMs);
+  unavailableTargets.set(targetKey(target), {
+    until: Date.now() + cooldownMs,
+    kind: isHardQuota ? "dead" : "cooldown",
+  });
   log.warn(
     {
       provider: target.provider,
@@ -130,9 +175,9 @@ function targetKey(target: Pick<ChatTarget, "provider" | "model">): string {
 }
 
 function isTargetAvailable(target: ChatTarget, now = Date.now()): boolean {
-  const until = unavailableTargets.get(targetKey(target));
-  if (!until) return true;
-  if (now >= until) {
+  const entry = unavailableTargets.get(targetKey(target));
+  if (!entry) return true;
+  if (now >= entry.until) {
     unavailableTargets.delete(targetKey(target));
     return true;
   }
@@ -148,10 +193,10 @@ function markTargetUnavailable(
     status === 404 || /model_not_found|does not exist|not found/i.test(message);
   if (!isMissingModel) return;
 
-  unavailableTargets.set(
-    targetKey(target),
-    Date.now() + UNAVAILABLE_MODEL_TTL_MS
-  );
+  unavailableTargets.set(targetKey(target), {
+    until: Date.now() + UNAVAILABLE_MODEL_TTL_MS,
+    kind: "dead",
+  });
   log.warn(
     { provider: target.provider, model: target.model, status },
     "[LLM] Model unavailable (404/not found) — skipping for 1 hour"
@@ -166,7 +211,15 @@ export function resetUnavailableTargetsForTests(): void {
 function filterAvailableTargets(targets: ChatTarget[]): ChatTarget[] {
   const now = Date.now();
   const available = targets.filter((t) => isTargetAvailable(t, now));
-  return available.length > 0 ? available : targets;
+  if (available.length > 0) return available;
+
+  // If every target is suspended, fall back to temporary cooldown targets
+  // before retrying dead (404 / hard-quota) targets.
+  const nonDead = targets.filter((t) => {
+    const entry = unavailableTargets.get(targetKey(t));
+    return !entry || entry.kind !== "dead";
+  });
+  return nonDead.length > 0 ? nonDead : targets;
 }
 
 function buildChatTargets(opts: GroqChatOptions): ChatTarget[] {
@@ -196,36 +249,51 @@ function buildChatTargets(opts: GroqChatOptions): ChatTarget[] {
     ];
   }
 
-  const groqTargets: ChatTarget[] = [GROQ_MODEL, GROQ_FALLBACK_MODEL]
-    .filter(Boolean)
-    .map((model) => ({
-      provider: "groq" as const,
-      url: GROQ_API_URL,
-      apiKey: GROQ_API_KEY,
-      model,
-      supportsReasoningEffort: isReasoningModel(model),
-    }));
+  const groqTargets: ChatTarget[] = GROQ_MODELS.map((model) => ({
+    provider: "groq",
+    url: GROQ_API_URL,
+    apiKey: GROQ_API_KEY,
+    model,
+    supportsReasoningEffort: isReasoningModel(model),
+  }));
 
   // Tool calls (e.g. Groq built-in browser_search) stay on Groq.
-  const geminiKey = GEMINI_API_KEY;
-  if (hasTools || !geminiKey) {
+  if (hasTools) {
     return filterAvailableTargets(groqTargets);
   }
 
-  const geminiTargets: ChatTarget[] = [GEMINI_MODEL, GEMINI_FALLBACK_MODEL]
-    .filter(Boolean)
-    .map((model) => ({
-      provider: "gemini" as const,
-      url: GEMINI_API_URL,
-      apiKey: geminiKey,
-      model,
-      supportsReasoningEffort: false,
-    }));
+  const geminiKey = GEMINI_API_KEY;
+  const geminiTargets: ChatTarget[] =
+    GEMINI_CHAT_ENABLED && geminiKey
+      ? [GEMINI_MODEL, GEMINI_FALLBACK_MODEL].filter(Boolean).map((model) => ({
+          provider: "gemini",
+          url: GEMINI_API_URL,
+          apiKey: geminiKey,
+          model,
+          supportsReasoningEffort: false,
+        }))
+      : [];
+
+  const fallbackUrl = FALLBACK_LLM_API_URL;
+  const fallbackKey = FALLBACK_LLM_API_KEY;
+  const fallbackModel = FALLBACK_LLM_MODEL;
+  const extraTargets: ChatTarget[] =
+    fallbackUrl && fallbackKey && fallbackModel
+      ? [
+          {
+            provider: FALLBACK_LLM_PROVIDER,
+            url: fallbackUrl,
+            apiKey: fallbackKey,
+            model: fallbackModel,
+            supportsReasoningEffort: false,
+          },
+        ]
+      : [];
 
   const combined =
-    effectiveProvider === "groq"
-      ? [...groqTargets, ...geminiTargets]
-      : [...geminiTargets, ...groqTargets];
+    effectiveProvider === "groq" || geminiTargets.length === 0
+      ? [...groqTargets, ...geminiTargets, ...extraTargets]
+      : [...geminiTargets, ...groqTargets, ...extraTargets];
   return filterAvailableTargets(combined);
 }
 
@@ -369,7 +437,7 @@ export async function groqChat(
             `${target.provider} API rate limit (429) exceeded${detail ? `: ${detail}` : ""}`,
             429
           );
-          const isHardQuota = /limit:\s*0|per\s*day|PerDay|daily/i.test(detail);
+          const isHardQuota = HARD_QUOTA_REGEX.test(detail);
           if (!isHardQuota && attempt < GROQ_MAX_RETRIES) {
             const waitMs = resolveRateLimitWaitMs(
               retryAfterHeader,

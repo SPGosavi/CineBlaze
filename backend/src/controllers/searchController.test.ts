@@ -336,9 +336,7 @@ describe("searchController getSimilar", () => {
     expect(res.payload).toEqual(cached);
   });
 
-  it("falls back to native TMDB recommendations and caches result when AI hits 429", async () => {
-    const rateLimitError = Object.assign(new Error("429"), { status: 429 });
-    vi.mocked(callGroqSimilar).mockRejectedValueOnce(rateLimitError);
+  it("uses native TMDB recommendations by default without spending LLM quota and caches result", async () => {
     vi.mocked(getNativeTmdbRecommendations).mockResolvedValueOnce([
       {
         id: 55,
@@ -359,6 +357,7 @@ describe("searchController getSimilar", () => {
     await getSimilar(req, res as unknown as Response);
 
     expect(res.statusCode).toBe(200);
+    expect(callGroqSimilar).not.toHaveBeenCalled();
     expect(getNativeTmdbRecommendations).toHaveBeenCalledTimes(1);
     expect(cache.set).toHaveBeenCalledWith(
       "similar:movie:go goa gone:2013",
