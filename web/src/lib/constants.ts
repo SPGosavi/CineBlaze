@@ -18,6 +18,18 @@ export const AI_REQUEST_TIMEOUT = 120_000;
 export const DEFAULT_REQUEST_TIMEOUT = 15_000;
 
 /**
+ * Genre and person pages can enrich up to ~60 titles with OMDb ratings on a
+ * cold cache, so they get a longer budget than ordinary lookups.
+ */
+export const BROWSE_REQUEST_TIMEOUT = 30_000;
+
+/** Wide backdrop size for the detail-page hero. */
+export const TMDB_BACKDROP_BASE_URL = "https://image.tmdb.org/t/p/w1280";
+
+/** Small profile photos for people strips and suggestions. */
+export const TMDB_PROFILE_BASE_URL = "https://image.tmdb.org/t/p/w185";
+
+/**
  * How long a prerendered trending shelf stays fresh.
  *
  * Deliberately shorter than the six hours the shelves actually change on.

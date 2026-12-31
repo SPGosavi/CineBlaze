@@ -1,18 +1,25 @@
 import "server-only";
 
 import type {
+  BrowseFilters,
+  BrowseResponse,
   EnrichedMedia,
   MediaType,
   MoviesResponse,
+  PersonLookupResponse,
+  PersonResponse,
+  PersonRole,
   SimilarResponse,
   TrendingResponse,
 } from "@cineblaze/shared";
 import {
   AI_REQUEST_TIMEOUT,
+  BROWSE_REQUEST_TIMEOUT,
   DEFAULT_REQUEST_TIMEOUT,
   DETAIL_REVALIDATE_SECONDS,
   TRENDING_REVALIDATE_SECONDS,
 } from "./constants";
+import { toQueryString } from "./browse";
 
 /**
  * Origin of the Express API, as seen from the Next.js server.
@@ -164,6 +171,59 @@ export async function getTrending(
   return narrow(result, (data) => data.results ?? []);
 }
 
+// ─── Browse & People (ISR) ──────────────────────────────────────────────────
+
+export async function browseGenre(
+  slug: string,
+  filters: BrowseFilters
+): Promise<FetchResult<BrowseResponse>> {
+  // The backend wants every field explicitly, so send defaults too.
+  const query = toQueryString(filters, { includeDefaults: true });
+  const result = await get<BrowseResponse>(
+    `/api/browse/genre/${encodeURIComponent(slug)}?${query}`,
+    {
+      revalidate: TRENDING_REVALIDATE_SECONDS,
+      timeoutMs: BROWSE_REQUEST_TIMEOUT,
+      tags: ["browse", `browse:${slug}`],
+    }
+  );
+  if (result.status === "failed" && result.reason.includes("404")) {
+    return { status: "empty" };
+  }
+  return result;
+}
+
+export async function getPerson(
+  id: number,
+  role?: PersonRole
+): Promise<FetchResult<PersonResponse>> {
+  const result = await get<PersonResponse>(
+    `/api/person/${id}${role ? `?role=${role}` : ""}`,
+    {
+      revalidate: DETAIL_REVALIDATE_SECONDS,
+      timeoutMs: BROWSE_REQUEST_TIMEOUT,
+      tags: [`person:${id}`],
+    }
+  );
+  if (result.status === "failed" && result.reason.includes("404")) {
+    return { status: "empty" };
+  }
+  return result;
+}
+
+export async function lookupPerson(
+  name: string,
+  role?: PersonRole
+): Promise<number | null> {
+  const params = new URLSearchParams({ name });
+  if (role) params.set("role", role);
+  const result = await get<PersonLookupResponse>(
+    `/api/person/lookup?${params.toString()}`,
+    { revalidate: DETAIL_REVALIDATE_SECONDS }
+  );
+  return result.status === "ok" ? result.data.id : null;
+}
+
 // ─── Detail (SSR, long revalidate) ──────────────────────────────────────────
 
 export async function getMediaDetails(
@@ -193,6 +253,7 @@ export async function getSimilar(
   const result = await post<SimilarResponse>(
     "/api/get-similar",
     {
+      id: item.id,
       title: item.title,
       media_type: item.media_type,
       year: item.release_date?.split("-")[0] ?? "",
@@ -200,6 +261,7 @@ export async function getSimilar(
       overview: item.overview ?? "",
       cast: item.cast ?? [],
       director: item.director ?? "Unknown",
+      original_language: item.original_language ?? "",
     },
     {
       revalidate: DETAIL_REVALIDATE_SECONDS,
