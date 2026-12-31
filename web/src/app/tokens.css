@@ -54,6 +54,10 @@
   --radius-card: 8px;
   --radius-well: 16px;
   --radius-pill: 999px;
+  /* Softer corners for filter chips, tabs and small action chips. */
+  --radius-control: 8px;
+  /* Large call-to-action buttons (48px tall). */
+  --radius-button: 12px;
 
   --shadow-card: 0 50px 90px -30px oklch(8% 0.01 40 / 0.5);
 

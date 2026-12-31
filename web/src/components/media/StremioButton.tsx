@@ -182,7 +182,7 @@ export default function StremioButton({
       onClick={handleClick}
       target="_blank"
       rel="noopener noreferrer"
-      className={`inline-flex items-center gap-2 rounded-full border border-rule bg-paper-2 px-3 py-1.5 font-body text-xs font-medium text-ink transition-colors hover:border-[#685CEE]/60 hover:text-[#9B8CFF] hover:bg-paper-3 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px] ${className}`}
+      className={`inline-flex items-center gap-2 rounded-control border border-rule bg-paper-2 px-3 py-1.5 font-body text-xs font-medium text-ink transition-colors hover:border-[#685CEE]/60 hover:text-[#9B8CFF] hover:bg-paper-3 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px] ${className}`}
     >
       <img
         src="/icons/stremio.svg"

@@ -134,6 +134,7 @@ async function GenreResults({
               1
             )}
             variant="ghost"
+            shape="soft"
           >
             Clear filters
           </Button>
@@ -159,6 +160,7 @@ async function GenreResults({
             <Button
               href={pageHref(genre.slug, filters, filters.page - 1)}
               variant="ghost"
+              shape="soft"
               leftIcon={<ChevronLeft size={16} aria-hidden="true" />}
             >
               Previous
@@ -170,6 +172,7 @@ async function GenreResults({
             <Button
               href={pageHref(genre.slug, filters, data.nextPage)}
               variant="ghost"
+              shape="soft"
               rightIcon={<ChevronRight size={16} aria-hidden="true" />}
             >
               Next
@@ -257,7 +260,7 @@ export default async function GenrePage(props: PageProps<"/genre/[slug]">) {
                       ? `/genre/${g.slug}?type=tv`
                       : `/genre/${g.slug}`
                   }
-                  className="inline-flex min-h-[36px] items-center rounded-full border border-rule bg-paper-2 px-3.5 py-1.5 font-body text-sm font-medium text-ink transition-colors hover:border-muted/50 hover:bg-paper-3 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2"
+                  className="inline-flex min-h-[36px] items-center rounded-control border border-rule bg-paper-2 px-3.5 py-1.5 font-body text-sm font-medium text-ink transition-colors hover:border-muted/50 hover:bg-paper-3 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2"
                 >
                   {g.label}
                 </Link>

@@ -4,10 +4,13 @@ import { Loader2 } from "lucide-react";
 
 export type ButtonVariant = "ember" | "ghost" | "quiet";
 export type ButtonSize = "app" | "page";
+export type ButtonShape = "pill" | "soft";
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   size?: ButtonSize;
+  /** "pill" is fully round; "soft" uses the gentler control/button radius. */
+  shape?: ButtonShape;
   isLoading?: boolean;
   isSuccess?: boolean;
   isError?: boolean;
@@ -21,8 +24,13 @@ const baseStyles =
   "relative inline-flex items-center justify-center font-body font-medium transition-colors transition-opacity transition-transform duration-short ease-out select-none focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px] disabled:opacity-55 disabled:cursor-not-allowed disabled:pointer-events-none";
 
 const sizeStyles: Record<ButtonSize, string> = {
-  app: "min-h-[36px] min-w-[44px] px-3.5 py-1.5 text-sm rounded-full",
-  page: "min-h-[48px] min-w-[44px] px-6 py-3 text-base rounded-full",
+  app: "min-h-[36px] min-w-[44px] px-3.5 py-1.5 text-sm",
+  page: "min-h-[48px] min-w-[44px] px-6 py-3 text-base",
+};
+
+const shapeStyles: Record<ButtonShape, Record<ButtonSize, string>> = {
+  pill: { app: "rounded-full", page: "rounded-full" },
+  soft: { app: "rounded-control", page: "rounded-button" },
 };
 
 const variantStyles: Record<ButtonVariant, string> = {
@@ -39,6 +47,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
     {
       variant = "ember",
       size = "app",
+      shape = "pill",
       isLoading = false,
       isSuccess = false,
       isError = false,
@@ -57,6 +66,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
     const combinedClassName = [
       baseStyles,
       sizeStyles[size],
+      shapeStyles[shape][size],
       variantStyles[variant],
       isError ? "border-error text-error" : "",
       isSuccess ? "border-success text-success" : "",

@@ -273,7 +273,7 @@ export default async function PersonPage(props: PageProps<"/person/[id]">) {
                   key={r}
                   href={`/person/${person.id}?role=${r}`}
                   aria-current={r === role ? "page" : undefined}
-                  className={`inline-flex min-h-[36px] items-center rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                  className={`inline-flex min-h-[36px] items-center rounded-control border px-3.5 py-1.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 ${
                     r === role
                       ? "border-accent bg-accent text-accent-ink focus-visible:outline-ink"
                       : "border-rule bg-paper-2 text-ink hover:border-muted/50 hover:bg-paper-3 focus-visible:outline-focus"
