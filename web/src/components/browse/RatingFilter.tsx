@@ -20,7 +20,7 @@ export default function RatingFilter({
   sources = ["tmdb", "imdb", "rt"],
 }: RatingFilterProps) {
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       {sources.map((source) => {
         const preset = RATING_PRESETS[source];
         return (

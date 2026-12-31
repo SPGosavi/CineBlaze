@@ -54,9 +54,11 @@ export default function ForYouShelf() {
 
   return (
     <section className="space-y-3">
-      <div className="border-b border-rule pb-2 flex items-baseline justify-between">
+      <div className="border-b border-rule pb-2 flex items-baseline justify-between gap-3">
         <h2 className="font-display font-medium text-lg text-ink">For you</h2>
-        <Label size="xs">{items.length} recommendations</Label>
+        <Label size="xs" className="tabular-nums">
+          {items.length} recommendations
+        </Label>
       </div>
       {state.data.reason && (
         <Label size="xs" className="block text-accent">
@@ -77,7 +79,7 @@ function ForYouCard({ item }: { item: EnrichedMedia }) {
   return (
     <Link
       href={`/${item.media_type}/${item.id}`}
-      className="group w-[140px] shrink-0 space-y-1.5 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 rounded-xl"
+      className="group w-[140px] shrink-0 space-y-1.5 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 rounded-card active:translate-y-[1px]"
     >
       <Frame aspectRatio="poster">
         <Poster
@@ -90,7 +92,7 @@ function ForYouCard({ item }: { item: EnrichedMedia }) {
       <SlidingTitle
         text={item.title}
         as="p"
-        className="font-body text-xs font-medium text-ink group-hover:text-accent transition-colors"
+        className="font-body text-xs font-medium text-ink group-hover:text-accent transition-colors duration-short ease-out"
       />
     </Link>
   );

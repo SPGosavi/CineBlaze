@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { ChevronRight } from "lucide-react";
 import {
   isPersonRole,
   type FilmographyEntry,
@@ -104,7 +105,7 @@ function creditNote(entry: FilmographyEntry, role: PersonRole): string {
   if (role === "directing" && entry.media_type === "tv") {
     return entry.jobs.includes("Creator") ? "Creator" : "Directed episodes";
   }
-  return entry.jobs.length > 1 ? entry.jobs.join(" · ") : "";
+  return entry.jobs.length > 1 ? entry.jobs.join(", ") : "";
 }
 
 function PersonStructuredData({ data }: { data: PersonResponse }) {
@@ -142,7 +143,7 @@ export default async function PersonPage(props: PageProps<"/person/[id]">) {
         <FailedToLoad what="this person" reason={result.reason} />
         <Link
           href="/"
-          className="inline-flex rounded font-body text-sm text-ink-2 underline-offset-2 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+          className="inline-flex min-h-[36px] items-center rounded-badge font-body text-sm text-ink-2 underline-offset-2 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2"
         >
           Back to Discover
         </Link>
@@ -156,6 +157,12 @@ export default async function PersonPage(props: PageProps<"/person/[id]">) {
   const died = formatDate(person.deathday);
   const bio = person.biography.trim();
   const bioParagraphs = bio.split(/\n+/).filter(Boolean);
+  const metaParts = [
+    person.known_for_department,
+    born ? `Born ${born}` : null,
+    person.place_of_birth,
+    died ? `Died ${died}` : null,
+  ].filter((part): part is string => Boolean(part));
 
   const knownFor = sanitizeMediaList(data.knownFor);
   const entries: FilmographyItem[] = data.filmography.flatMap((entry) => {
@@ -223,44 +230,48 @@ export default async function PersonPage(props: PageProps<"/person/[id]">) {
 
         <div className="space-y-5">
           <nav aria-label="Breadcrumb" className="text-xs text-muted">
-            <Link
-              href="/"
-              className="rounded hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
-            >
-              Discover
-            </Link>
-            <span aria-hidden="true" className="mx-1.5">
-              /
-            </span>
-            <span aria-current="page" className="text-ink-2">
-              {person.name}
-            </span>
+            <ol className="flex items-center gap-1.5">
+              <li>
+                <Link
+                  href="/"
+                  className="rounded-badge hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+                >
+                  Discover
+                </Link>
+              </li>
+              <li aria-hidden="true">
+                <ChevronRight size={14} aria-hidden="true" />
+              </li>
+              <li aria-current="page" className="text-ink-2">
+                {person.name}
+              </li>
+            </ol>
           </nav>
 
           <div className="space-y-2">
             <h1 className="font-display text-3xl font-medium leading-[1.05] tracking-tight md:text-5xl">
               {person.name}
             </h1>
-            <p className="text-sm text-muted">
-              {[
-                person.known_for_department,
-                born ? `Born ${born}` : null,
-                person.place_of_birth,
-                died ? `Died ${died}` : null,
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </p>
+            {metaParts.length > 0 && (
+              <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
+                {metaParts.map((part, index) => (
+                  <span
+                    key={part}
+                    className={index > 0 ? "border-l border-rule pl-3" : ""}
+                  >
+                    {part}
+                  </span>
+                ))}
+              </p>
+            )}
           </div>
 
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
             {statParts.map((part, index) => (
-              <span key={index} className="inline-flex items-center gap-3">
-                {index > 0 && (
-                  <span aria-hidden="true" className="text-rule">
-                    ·
-                  </span>
-                )}
+              <span
+                key={index}
+                className={index > 0 ? "border-l border-rule pl-3" : ""}
+              >
                 {part}
               </span>
             ))}
@@ -273,7 +284,7 @@ export default async function PersonPage(props: PageProps<"/person/[id]">) {
                   key={r}
                   href={`/person/${person.id}?role=${r}`}
                   aria-current={r === role ? "page" : undefined}
-                  className={`inline-flex min-h-[36px] items-center rounded-control border px-3.5 py-1.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                  className={`inline-flex min-h-[36px] items-center rounded-control border px-3.5 py-1.5 text-sm font-medium transition-colors duration-short ease-out focus-visible:outline-2 focus-visible:outline-offset-2 active:translate-y-[1px] ${
                     r === role
                       ? "border-accent bg-accent text-accent-ink focus-visible:outline-ink"
                       : "border-rule bg-paper-2 text-ink hover:border-muted/50 hover:bg-paper-3 focus-visible:outline-focus"
@@ -290,7 +301,7 @@ export default async function PersonPage(props: PageProps<"/person/[id]">) {
               <Label as="h2" size="xs">
                 Biography
               </Label>
-              <p className="max-w-[65ch] text-sm leading-relaxed text-ink/90 md:text-base">
+              <p className="max-w-[65ch] text-sm leading-relaxed text-ink-2 md:text-base">
                 {bioParagraphs[0]}
               </p>
               {bioParagraphs.length > 1 && (
@@ -298,7 +309,7 @@ export default async function PersonPage(props: PageProps<"/person/[id]">) {
                   <summary className="inline-flex min-h-[36px] cursor-pointer items-center rounded text-sm font-medium text-ink-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-focus">
                     Read more
                   </summary>
-                  <div className="space-y-3 text-sm leading-relaxed text-ink/90 md:text-base">
+                  <div className="space-y-3 text-sm leading-relaxed text-ink-2 md:text-base">
                     {bioParagraphs.slice(1).map((p, i) => (
                       <p key={i}>{p}</p>
                     ))}

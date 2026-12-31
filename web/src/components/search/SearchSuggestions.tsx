@@ -41,7 +41,7 @@ export default function SearchSuggestions({
       id={SUGGESTION_LIST_ID}
       role="listbox"
       aria-label="Suggestions"
-      className="absolute inset-x-0 top-full z-30 mt-2 overflow-hidden rounded-well border border-rule bg-paper-2 py-1 shadow-lg"
+      className="absolute inset-x-0 top-full z-30 mt-2 overflow-hidden rounded-control border border-rule bg-paper-2 py-1 shadow-card"
     >
       {suggestions.map((suggestion, index) => {
         const active = index === activeIndex;
@@ -56,10 +56,8 @@ export default function SearchSuggestions({
             ? [
                 suggestion.media_type === "tv" ? "Series" : "Film",
                 suggestion.year,
-              ]
-                .filter(Boolean)
-                .join(" · ")
-            : suggestion.department || "Person";
+              ].filter(Boolean)
+            : [suggestion.department || "Person"];
         const Icon =
           suggestion.kind === "person"
             ? User
@@ -77,7 +75,7 @@ export default function SearchSuggestions({
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => onSelect(suggestion)}
             onMouseEnter={() => onHover(index)}
-            className={`flex cursor-pointer items-center gap-3 px-3 py-2 font-body text-sm ${
+            className={`flex cursor-pointer items-center gap-3 px-3 py-2 font-body text-sm transition-colors duration-micro ease-out ${
               active ? "bg-paper-3 text-ink" : "text-ink-2"
             }`}
           >
@@ -100,10 +98,17 @@ export default function SearchSuggestions({
               )}
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block truncate font-medium text-ink">
+              <span
+                title={label}
+                className="block line-clamp-2 font-medium text-ink"
+              >
                 {label}
               </span>
-              <span className="block truncate text-xs text-muted">{meta}</span>
+              <span className="flex flex-wrap gap-x-3 text-xs text-muted tabular-nums">
+                {meta.map((part) => (
+                  <span key={part}>{part}</span>
+                ))}
+              </span>
             </span>
           </li>
         );

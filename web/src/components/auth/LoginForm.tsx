@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import { AlertTriangle, Lock, Mail, User } from "lucide-react";
+import { AlertTriangle, Eye, EyeOff, Lock, Mail, User } from "lucide-react";
 import { useAuthContext } from "@/contexts/AuthContext";
 import PosterMarquee from "./PosterMarquee";
 import Button from "@/components/ui/Button";
@@ -33,6 +33,7 @@ export default function LoginForm() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [validationError, setValidationError] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
 
   const rawNext = searchParams.get("next") ?? "/";
   const next =
@@ -68,10 +69,16 @@ export default function LoginForm() {
     setValidationError("");
     setPassword("");
     setConfirmPassword("");
+    setShowPassword(false);
   };
 
   const busy = submitting || loading;
   const displayError = validationError || loginError;
+  const errorId = displayError ? "login-error" : undefined;
+  const fieldClass =
+    "w-full min-h-[48px] rounded-button border border-muted bg-paper px-4 pl-10 font-body text-sm text-ink placeholder:text-muted transition-colors duration-short hover:border-ink-2 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 disabled:opacity-55 disabled:cursor-not-allowed";
+  const textLinkClass =
+    "inline-flex min-h-[32px] items-center rounded-control px-1 font-medium text-accent transition-colors duration-short hover:underline focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px] whitespace-nowrap";
 
   return (
     <div className="relative grid min-h-screen grid-cols-1 overflow-hidden bg-paper text-ink md:grid-cols-2">
@@ -80,7 +87,7 @@ export default function LoginForm() {
           <div className="text-center pb-2">
             <Link
               href="/"
-              className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-xl focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px]"
+              className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-button focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px]"
             >
               <Image
                 src="/logo.svg"
@@ -88,7 +95,7 @@ export default function LoginForm() {
                 width={56}
                 height={56}
                 aria-hidden="true"
-                className="rounded-xl"
+                className="rounded-button"
               />
             </Link>
             <h1 className="font-display text-2xl font-medium tracking-tight text-ink">
@@ -104,8 +111,9 @@ export default function LoginForm() {
           <div className="space-y-6 pt-4">
             {displayError && (
               <p
+                id="login-error"
                 role="alert"
-                className="flex items-center justify-center gap-2 rounded-lg border border-error/40 bg-error/10 p-3 text-center text-sm font-body text-error"
+                className="flex items-center justify-center gap-2 rounded-control border border-error/40 bg-error/10 p-3 text-center text-sm font-body text-error"
               >
                 <AlertTriangle size={16} aria-hidden="true" />
                 {displayError}
@@ -131,7 +139,8 @@ export default function LoginForm() {
                     value={email}
                     onChange={(event) => setEmail(event.target.value)}
                     placeholder="name@example.com"
-                    className="w-full min-h-[48px] rounded-full border border-muted bg-paper px-4 pl-10 font-body text-sm text-ink placeholder:text-muted/60 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-[-2px] active:border-muted disabled:opacity-55 disabled:cursor-not-allowed transition-colors"
+                    aria-describedby={errorId}
+                    className={fieldClass}
                   />
                 </div>
               </div>
@@ -148,7 +157,7 @@ export default function LoginForm() {
                   />
                   <input
                     id="password"
-                    type="password"
+                    type={showPassword ? "text" : "password"}
                     autoComplete={
                       mode === "signin" ? "current-password" : "new-password"
                     }
@@ -156,8 +165,25 @@ export default function LoginForm() {
                     value={password}
                     onChange={(event) => setPassword(event.target.value)}
                     placeholder="••••••••"
-                    className="w-full min-h-[48px] rounded-full border border-muted bg-paper px-4 pl-10 font-body text-sm text-ink placeholder:text-muted/60 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-[-2px] active:border-muted disabled:opacity-55 disabled:cursor-not-allowed transition-colors"
+                    aria-describedby={errorId}
+                    className={`${fieldClass} pr-12`}
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((shown) => !shown)}
+                    aria-label={
+                      showPassword ? "Hide password" : "Show password"
+                    }
+                    aria-pressed={showPassword}
+                    aria-controls="password"
+                    className="absolute inset-y-1 right-1 flex w-10 items-center justify-center rounded-control text-muted transition-colors duration-short hover:bg-paper-3 hover:text-ink focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px]"
+                  >
+                    {showPassword ? (
+                      <EyeOff size={16} aria-hidden="true" />
+                    ) : (
+                      <Eye size={16} aria-hidden="true" />
+                    )}
+                  </button>
                 </div>
               </div>
 
@@ -174,7 +200,7 @@ export default function LoginForm() {
                     />
                     <input
                       id="confirmPassword"
-                      type="password"
+                      type={showPassword ? "text" : "password"}
                       autoComplete="new-password"
                       required
                       value={confirmPassword}
@@ -182,7 +208,8 @@ export default function LoginForm() {
                         setConfirmPassword(event.target.value)
                       }
                       placeholder="••••••••"
-                      className="w-full min-h-[48px] rounded-full border border-muted bg-paper px-4 pl-10 font-body text-sm text-ink placeholder:text-muted/60 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-[-2px] active:border-muted disabled:opacity-55 disabled:cursor-not-allowed transition-colors"
+                      aria-describedby={errorId}
+                      className={fieldClass}
                     />
                   </div>
                 </div>
@@ -207,7 +234,7 @@ export default function LoginForm() {
                   <button
                     type="button"
                     onClick={() => switchMode("signup")}
-                    className="inline-flex min-h-[32px] items-center px-1 font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px] rounded whitespace-nowrap"
+                    className={textLinkClass}
                   >
                     Sign up
                   </button>
@@ -218,7 +245,7 @@ export default function LoginForm() {
                   <button
                     type="button"
                     onClick={() => switchMode("signin")}
-                    className="inline-flex min-h-[32px] items-center px-1 font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px] rounded whitespace-nowrap"
+                    className={textLinkClass}
                   >
                     Sign in
                   </button>
@@ -250,7 +277,7 @@ export default function LoginForm() {
             <p className="text-center text-xs font-body text-muted">
               <Link
                 href="/"
-                className="hover:text-ink focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px] rounded"
+                className="inline-flex min-h-[32px] items-center rounded-control px-1 transition-colors duration-short hover:text-ink focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px]"
               >
                 Browse without signing in
               </Link>

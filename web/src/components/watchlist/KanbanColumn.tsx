@@ -3,7 +3,6 @@
 import type { WatchlistItem, WatchlistStatus } from "@cineblaze/shared";
 import WatchlistCard from "./WatchlistCard";
 import { useWatchlistDrag } from "@/contexts/WatchlistDragContext";
-import Label from "@/components/ui/Label";
 import Figure from "@/components/ui/Figure";
 
 export interface KanbanColumnProps {

@@ -54,9 +54,11 @@
   --radius-card: 8px;
   --radius-well: 16px;
   --radius-pill: 999px;
-  /* Softer corners for filter chips, tabs and small action chips. */
+  /* Small read-only tags on posters and meta rows (Film, In theatres). */
+  --radius-badge: 6px;
+  /* Buttons, chips, tabs, inputs and menus up to 40px tall. */
   --radius-control: 8px;
-  /* Large call-to-action buttons (48px tall). */
+  /* Large controls (48px tall): page buttons, the search field. */
   --radius-button: 12px;
 
   --shadow-card: 0 50px 90px -30px oklch(8% 0.01 40 / 0.5);
@@ -64,6 +66,12 @@
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+
+  --transition-duration-micro: 120ms;
+  --transition-duration-short: 220ms;
+  --transition-duration-long: 420ms;
+  --default-transition-duration: 220ms;
+  --default-transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 :root {

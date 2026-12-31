@@ -33,7 +33,7 @@ export default function PeopleStrip({ people }: { people: PersonSummary[] }) {
           <li key={person.id}>
             <Link
               href={personHref(person)}
-              className="flex min-w-[220px] max-w-sm items-center gap-3 rounded-well border border-rule bg-paper-2 p-2.5 pr-4 transition-colors hover:border-muted/50 hover:bg-paper-3 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2"
+              className="flex min-w-[220px] max-w-sm items-center gap-3 rounded-well border border-rule bg-paper-2 p-2.5 pr-4 transition-colors duration-short ease-out hover:border-muted/50 hover:bg-paper-3 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px]"
             >
               <span className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-full bg-paper-3">
                 {person.profile_path ? (
@@ -50,13 +50,21 @@ export default function PeopleStrip({ people }: { people: PersonSummary[] }) {
                 )}
               </span>
               <span className="min-w-0">
-                <span className="block truncate font-body text-sm font-medium text-ink">
+                <span
+                  title={person.name}
+                  className="block truncate font-body text-sm font-medium text-ink"
+                >
                   {person.name}
                 </span>
-                <span className="block truncate font-body text-xs text-muted">
-                  {[person.department, person.known_for.slice(0, 2).join(", ")]
-                    .filter(Boolean)
-                    .join(" · ")}
+                <span className="flex min-w-0 gap-x-3 font-body text-xs text-muted">
+                  {person.department ? (
+                    <span className="shrink-0">{person.department}</span>
+                  ) : null}
+                  {person.known_for.length > 0 ? (
+                    <span className="truncate">
+                      {person.known_for.slice(0, 2).join(", ")}
+                    </span>
+                  ) : null}
                 </span>
               </span>
             </Link>

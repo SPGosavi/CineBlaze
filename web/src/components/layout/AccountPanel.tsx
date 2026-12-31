@@ -11,14 +11,16 @@ export default function AccountPanel() {
   const { user, loading, logout } = useAuthContext();
 
   if (loading) {
-    return <div className="h-14 animate-pulse rounded-well bg-paper-3/40" />;
+    return (
+      <div className="h-14 motion-safe:animate-pulse rounded-well bg-paper-3/40" />
+    );
   }
 
   if (!user) {
     return (
       <Link
         href="/login"
-        className="flex items-center justify-center gap-2 rounded-well border border-rule bg-paper-3/40 p-3 font-body font-medium text-sm text-ink transition-colors duration-short hover:bg-paper-3 hover:border-muted/40 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2"
+        className="flex min-h-[44px] items-center justify-center gap-2 rounded-control border border-rule bg-paper-3/40 px-3 py-2.5 font-body font-medium text-sm text-ink transition-colors duration-short hover:bg-paper-3 hover:border-muted/40 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px]"
       >
         <LogIn size={16} aria-hidden="true" />
         Sign in
@@ -45,7 +47,7 @@ export default function AccountPanel() {
         type="button"
         onClick={() => void logout()}
         aria-label="Sign out"
-        className="rounded-lg p-1.5 text-muted transition-colors hover:text-accent hover:bg-paper-3 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2"
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-muted transition-colors duration-short hover:text-accent hover:bg-paper-3 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px]"
       >
         <LogOut size={16} aria-hidden="true" />
       </button>

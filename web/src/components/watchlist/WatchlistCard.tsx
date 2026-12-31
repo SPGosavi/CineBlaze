@@ -175,7 +175,7 @@ function WatchlistCard({
           Number.isInteger(dataId) && dataId > 0 ? dataId : undefined;
         onDropOnCard(item.id, fromId);
       }}
-      className={`group relative aspect-[2/3] overflow-hidden rounded-lg border border-rule cursor-grab touch-manipulation active:cursor-grabbing select-none transition-transform duration-short ${
+      className={`group relative aspect-[2/3] overflow-hidden rounded-card border border-rule cursor-grab touch-manipulation active:cursor-grabbing select-none transition-transform duration-short ${
         isOver || isThisItemDropTarget
           ? "z-10 scale-[1.02] ring-2 ring-accent shadow-card"
           : ""
@@ -209,14 +209,6 @@ function WatchlistCard({
           {imdbNum != null && (
             <Rating score={imdbNum} maxScore={10} source="IMDb" size="sm" />
           )}
-          {imdbNum != null && rtNum != null && (
-            <span
-              className="text-muted/40 text-[10px] select-none"
-              aria-hidden="true"
-            >
-              ·
-            </span>
-          )}
           {rtNum != null && (
             <Rating score={rtNum} maxScore={100} source="RT" size="sm" />
           )}
@@ -247,7 +239,7 @@ function WatchlistCard({
             ? `Mark ${item.title} as watched`
             : `Move ${item.title} back to want to watch`
         }
-        className={`absolute top-2 right-2 z-20 flex h-7 w-7 items-center justify-center rounded-full border border-rule bg-paper-2/95 text-ink hover:text-accent focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-1 active:translate-y-[1px] transition-colors ${
+        className={`absolute top-2 right-2 z-20 flex h-8 w-8 items-center justify-center rounded-full border border-rule bg-paper-2/95 text-ink transition duration-short hover:bg-paper-3 hover:text-accent focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px] ${
           revealed
             ? "opacity-100"
             : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
@@ -266,7 +258,7 @@ function WatchlistCard({
         draggable={false}
         tabIndex={0}
         aria-label={`View ${item.title} details`}
-        className="absolute inset-0 z-10 rounded-lg focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2"
+        className="absolute inset-0 z-10 rounded-card focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-[-2px]"
         onClick={(e) => {
           if (activeDragStartedRef.current || isDragging) {
             e.preventDefault();

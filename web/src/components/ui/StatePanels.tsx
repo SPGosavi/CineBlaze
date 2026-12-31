@@ -11,8 +11,8 @@ interface StatePanelProps {
 function StatePanel({ icon: Icon, title, children, tone }: StatePanelProps) {
   const accent = tone === "warning" ? "text-accent" : "text-muted";
   return (
-    <div className="flex flex-col items-center justify-center text-center gap-3 rounded-well border border-rule bg-paper-2 px-6 py-12">
-      <Icon size={36} className={accent} aria-hidden="true" />
+    <div className="flex flex-col items-center justify-center text-center gap-2 rounded-well border border-rule bg-paper-2 px-6 py-12">
+      <Icon size={36} className={`mb-2 ${accent}`} aria-hidden="true" />
       <h3 className="font-display font-medium text-lg text-ink">{title}</h3>
       <div className="max-w-md font-body text-sm text-muted">{children}</div>
     </div>
@@ -56,7 +56,7 @@ export function FailedToLoad({
     >
       This is a problem on our side, not yours. Refresh to try again.
       {reason ? (
-        <span className="mt-2 block font-outlier text-xs text-muted/80">
+        <span className="mt-3 block font-outlier text-xs text-muted">
           {reason}
         </span>
       ) : null}

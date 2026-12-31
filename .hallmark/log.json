@@ -1,6 +1,17 @@
 [
   {
     "mode": "redesign",
+    "depth": "polish",
+    "scope": "app",
+    "theme": "kiln",
+    "genre": "atmospheric",
+    "shape": "app screen",
+    "signature": "the title row, rating keyed to the heat ramp",
+    "prompt": "CineBlaze AI movie discovery: component polish",
+    "date": "2026-12-31"
+  },
+  {
+    "mode": "redesign",
     "depth": "full",
     "scope": "app",
     "theme": "kiln",

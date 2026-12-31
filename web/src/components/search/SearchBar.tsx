@@ -28,6 +28,8 @@ const SEARCH_MODE_META = [
     Icon: Clapperboard,
     placeholder: "e.g. A noir detective movie set in 2049...",
     hint: "Describe a plot, a scene, or a vibe.",
+    submitLabel: "Find",
+    inputPadding: "pr-20",
   },
   {
     mode: "direct",
@@ -35,6 +37,8 @@ const SEARCH_MODE_META = [
     Icon: Search,
     placeholder: "e.g. Inception",
     hint: "Search directly by title name.",
+    submitLabel: "Search",
+    inputPadding: "pr-24",
   },
   {
     mode: "recommend",
@@ -42,6 +46,8 @@ const SEARCH_MODE_META = [
     Icon: Flame,
     placeholder: "What are you in the mood for?",
     hint: "Share a mood, genre, language, or era.",
+    submitLabel: "Recommend",
+    inputPadding: "pr-28 sm:pr-32",
   },
 ] as const;
 
@@ -55,7 +61,7 @@ function SubmitButton({ label }: { label: string }) {
       size="app"
       isLoading={pending}
       disabled={pending}
-      className="h-9 px-4 text-xs sm:text-sm font-medium whitespace-nowrap shadow-sm"
+      className="h-9 text-xs sm:text-sm whitespace-nowrap"
     >
       {label}
     </Button>
@@ -187,7 +193,7 @@ export default function SearchBar({
         <div
           role="tablist"
           aria-label="Search mode"
-          className="flex max-w-full gap-1 rounded-full border border-rule bg-paper-2 p-1"
+          className="flex max-w-full gap-1 rounded-button border border-rule bg-paper-2 p-1"
         >
           {SEARCH_MODE_META.map((meta) => {
             const isActive = mode === meta.mode;
@@ -204,10 +210,10 @@ export default function SearchBar({
                   setSuggestions([]);
                   closeSuggestions();
                 }}
-                className={`flex items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 sm:px-3.5 sm:py-1.5 font-body text-xs sm:text-sm font-medium transition-colors duration-short focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px] ${
+                className={`inline-flex min-h-[36px] min-w-[44px] items-center justify-center gap-1.5 whitespace-nowrap rounded-control px-3 py-1.5 sm:px-3.5 font-body text-xs sm:text-sm font-medium transition-colors duration-short ease-out focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px] disabled:cursor-not-allowed disabled:opacity-55 ${
                   isActive
                     ? "bg-accent text-accent-ink shadow-sm"
-                    : "text-muted hover:text-ink hover:bg-paper-3/50"
+                    : "text-muted hover:text-ink hover:bg-paper-3"
                 }`}
               >
                 <meta.Icon
@@ -255,18 +261,10 @@ export default function SearchBar({
           onKeyDown={onInputKeyDown}
           onBlur={closeSuggestions}
           onFocus={() => suggestions.length > 0 && setOpen(true)}
-          className="block w-full h-12 rounded-full border border-muted bg-paper pl-11 pr-28 sm:pr-32 font-body text-sm text-ink placeholder:text-muted/60 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-[-2px] transition-colors"
+          className={`block w-full h-12 rounded-button border border-muted bg-paper pl-10 sm:pl-11 ${currentMeta.inputPadding} text-ellipsis font-body text-sm text-ink placeholder:text-muted hover:border-ink-2 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-[-2px] transition-colors duration-short ease-out`}
         />
         <div className="absolute right-1.5 top-1/2 -translate-y-1/2">
-          <SubmitButton
-            label={
-              currentMeta.mode === "recommend"
-                ? "Recommend"
-                : currentMeta.mode === "direct"
-                  ? "Search"
-                  : "Find"
-            }
-          />
+          <SubmitButton label={currentMeta.submitLabel} />
         </div>
         {showSuggestions && (
           <SearchSuggestions
@@ -283,7 +281,7 @@ export default function SearchBar({
         <span className="hidden md:inline">
           {" "}
           Press{" "}
-          <kbd className="rounded border border-rule bg-paper-2 px-1 font-mono text-[10px]">
+          <kbd className="rounded-badge border border-rule bg-paper-2 px-1 font-outlier text-xs">
             /
           </kbd>{" "}
           to search.

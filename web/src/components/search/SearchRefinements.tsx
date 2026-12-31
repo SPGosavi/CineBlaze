@@ -73,7 +73,7 @@ export default function SearchRefinements({
                 refinements.filter((value) => value !== refinement)
               )}
               aria-label={`Remove refinement: ${refinement}`}
-              className="inline-flex items-center gap-1.5 rounded-full border border-accent bg-accent text-accent-ink px-3 py-1 font-body text-xs font-medium transition-colors hover:opacity-95 focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2 active:translate-y-[1px]"
+              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-control border border-accent bg-accent text-accent-ink px-3 py-1 font-body text-xs font-medium transition duration-short ease-out hover:opacity-95 focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2 active:translate-y-[1px]"
             >
               <span>{refinement}</span>
               <X size={13} aria-hidden="true" />
@@ -82,7 +82,7 @@ export default function SearchRefinements({
 
           <Link
             href={buildHref(query, mode, [])}
-            className="rounded-full border border-rule bg-paper-2 px-3 py-1 font-body text-xs text-muted transition-colors hover:text-ink hover:bg-paper-3 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px]"
+            className="inline-flex min-h-[32px] items-center rounded-control border border-rule bg-paper-2 px-3 py-1 font-body text-xs text-muted transition-colors duration-short ease-out hover:text-ink hover:bg-paper-3 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px]"
           >
             Clear all
           </Link>
@@ -98,7 +98,7 @@ export default function SearchRefinements({
               mode,
               Array.from(new Set([...refinements, candidate])).slice(0, 4)
             )}
-            className="inline-flex items-center gap-1 rounded-full border border-rule bg-paper-2 px-3 py-1 font-body text-xs text-ink transition-colors hover:border-muted/50 hover:bg-paper-3 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px]"
+            className="inline-flex min-h-[32px] items-center gap-1 rounded-control border border-rule bg-paper-2 px-3 py-1 font-body text-xs text-ink transition-colors duration-short ease-out hover:border-muted/50 hover:bg-paper-3 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px]"
           >
             <Plus size={12} className="text-muted" aria-hidden="true" />
             <span>{candidate}</span>

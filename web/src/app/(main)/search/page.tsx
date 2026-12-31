@@ -129,7 +129,7 @@ async function SearchResults({
   return (
     <div className="space-y-6">
       <PeopleStrip people={people} />
-      <div className="flex items-baseline justify-between border-b border-rule pb-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-rule pb-2">
         <p className="font-body text-sm text-muted">
           <Figure
             value={items.length}
@@ -146,7 +146,7 @@ async function SearchResults({
           for <span className="text-ink font-medium">“{query}”</span>
         </p>
         {refinements.length > 0 && (
-          <Label size="xs">
+          <Label size="xs" className="tabular-nums">
             Refined by {refinements.length}{" "}
             {refinements.length === 1 ? "term" : "terms"}
           </Label>
@@ -161,7 +161,7 @@ async function SearchResults({
               className="font-display text-lg font-medium text-ink"
             >
               Best matches{" "}
-              <span className="font-body text-sm font-normal text-muted">
+              <span className="font-body text-sm font-normal text-muted tabular-nums">
                 {best.length}
               </span>
             </h2>
@@ -173,7 +173,7 @@ async function SearchResults({
               className="font-display text-lg font-medium text-ink"
             >
               You may also mean{" "}
-              <span className="font-body text-sm font-normal text-muted">
+              <span className="font-body text-sm font-normal text-muted tabular-nums">
                 {related.length}
               </span>
             </h2>

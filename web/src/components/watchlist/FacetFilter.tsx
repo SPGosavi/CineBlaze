@@ -44,7 +44,7 @@ export default function FacetFilter({
         aria-expanded={isOpen}
         aria-haspopup="listbox"
         onClick={() => setIsOpen((open) => !open)}
-        className={`flex min-h-[36px] min-w-0 items-center justify-between gap-2 rounded-full border border-rule px-3.5 py-1.5 font-body text-xs sm:text-sm font-medium transition-colors duration-short focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px] ${
+        className={`flex min-h-[36px] min-w-0 items-center justify-between gap-2 rounded-control border border-rule px-3.5 py-1.5 font-body text-xs sm:text-sm font-medium transition-colors duration-short focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px] ${
           isOpen || selected !== "All"
             ? "bg-paper-3 text-ink border-muted/50"
             : "bg-paper-2 text-muted hover:text-ink hover:bg-paper-3/60"
@@ -72,7 +72,7 @@ export default function FacetFilter({
       {isOpen && (
         <div
           role="listbox"
-          className="animate-fade-in absolute top-full left-0 z-50 mt-2 max-h-[60vh] w-56 overflow-y-auto rounded-well border border-rule bg-paper-2 shadow-card"
+          className="animate-fade-in absolute top-full left-0 z-50 mt-2 max-h-[60vh] w-56 overflow-y-auto rounded-button border border-rule bg-paper-2 shadow-card"
         >
           <div className="scrollbar-thin max-h-64 space-y-0.5 overflow-y-auto p-1.5">
             {options.map((option) => {
@@ -87,7 +87,7 @@ export default function FacetFilter({
                     onChange(option);
                     setIsOpen(false);
                   }}
-                  className={`flex w-full min-h-[32px] items-center justify-between rounded-lg px-3 py-1.5 text-left font-body text-xs sm:text-sm transition-colors duration-short focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-1 active:translate-y-[1px] ${
+                  className={`flex w-full min-h-[36px] items-center justify-between rounded-control px-3 py-1.5 text-left font-body text-xs sm:text-sm transition-colors duration-short focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-[-2px] active:translate-y-[1px] ${
                     isSelected
                       ? "bg-paper-3 text-accent font-medium"
                       : "text-ink hover:bg-paper-3/50"

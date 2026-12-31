@@ -26,7 +26,7 @@ export const Figure: React.FC<FigureProps> = ({
       {...props}
     >
       <span>{value}</span>
-      {unit ? <span className="ml-1 text-xs opacity-75">{unit}</span> : null}
+      {unit ? <span className="ml-1 text-xs font-medium">{unit}</span> : null}
     </span>
   );
 };

@@ -1,7 +1,5 @@
 "use client";
 
-import SlidingTitle from "@/components/ui/SlidingTitle";
-
 import Link from "next/link";
 import type { SanitizedMedia } from "@cineblaze/shared";
 import { Sparkles } from "lucide-react";
@@ -52,10 +50,11 @@ export default function MediaCard({
     ? parseFloat(item.rotten_tomatoes.replace("%", ""))
     : null;
 
-  const titleLinkContent = <SlidingTitle text={item.title} />;
+  const showDirector =
+    !hideDirector && Boolean(item.director) && item.director !== "Unknown";
 
   return (
-    <article className="group relative flex h-full flex-col overflow-hidden rounded-lg border border-rule bg-paper-2 transition-[border-color,transform] duration-short ease-out hover:-translate-y-0.5 hover:border-muted/50 motion-reduce:hover:translate-y-0">
+    <article className="group relative flex h-full flex-col overflow-hidden rounded-card border border-rule bg-paper-2 transition-[border-color,transform] duration-short ease-out hover:-translate-y-0.5 hover:border-muted/50 motion-reduce:hover:translate-y-0">
       {/* Poster in Frame */}
       <Frame aspectRatio="poster" hasScrim>
         {searchQuery ? (
@@ -88,8 +87,8 @@ export default function MediaCard({
             />
           </Link>
         )}
-        <div className="pointer-events-none absolute top-2.5 left-2.5 z-10 flex flex-col items-start gap-1.5">
-          <span className="rounded-full border border-rule bg-paper-2/90 px-2.5 py-0.5 font-body text-xs font-medium text-ink">
+        <div className="pointer-events-none absolute top-2 left-2 z-10 flex flex-col items-start gap-1">
+          <span className="rounded-badge border border-rule bg-paper-2/90 px-2 py-0.5 font-body text-xs leading-4 font-medium text-ink">
             {isTv ? "TV" : "Film"}
           </span>
           {inTheatres && <TheatreBadge />}
@@ -97,56 +96,47 @@ export default function MediaCard({
       </Frame>
 
       {/* Card Body */}
-      <div className="flex flex-1 flex-col justify-between p-3.5 gap-2">
+      <div className="flex flex-1 flex-col justify-between gap-2 p-3">
         <div className="space-y-2">
           {/* Title in Boska */}
-          <h3 className="font-body font-medium text-base text-ink group-hover:text-accent transition-colors">
+          <h3
+            title={item.title}
+            className="line-clamp-2 font-body text-base leading-snug font-medium text-ink transition-colors duration-short ease-out group-hover:text-accent"
+          >
             {searchQuery ? (
               <TrackedResultLink
                 href={`/${item.media_type}/${item.id}`}
                 query={searchQuery}
                 selectedResultId={item.id}
-                className="focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 rounded"
+                className="rounded-badge focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2"
               >
-                {titleLinkContent}
+                {item.title}
               </TrackedResultLink>
             ) : (
               <Link
                 href={`/${item.media_type}/${item.id}`}
-                className="focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 rounded"
+                className="rounded-badge focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2"
               >
-                {titleLinkContent}
+                {item.title}
               </Link>
             )}
           </h3>
 
           {/* Metadata byline (Geist) */}
-          <div className="flex flex-wrap items-center gap-2 text-xs font-body text-muted">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-body text-muted">
             {year === "N/A" ? (
               <span>Announced</span>
             ) : (
               year && <Figure value={year} size="sm" className="text-muted" />
             )}
-            {language && (
-              <>
-                <span className="opacity-40" aria-hidden="true">
-                  /
-                </span>
-                <span>{language}</span>
-              </>
-            )}
-            {!hideDirector && item.director && item.director !== "Unknown" && (
-              <>
-                <span className="opacity-40" aria-hidden="true">
-                  /
-                </span>
-                <PersonLinks
-                  people={item.directors}
-                  fallbackNames={item.director}
-                  role="directing"
-                  className="truncate max-w-[140px]"
-                />
-              </>
+            {language && <span>{language}</span>}
+            {showDirector && (
+              <PersonLinks
+                people={item.directors}
+                fallbackNames={item.director}
+                role="directing"
+                className="min-w-0 max-w-[140px] truncate"
+              />
             )}
           </div>
 
@@ -159,7 +149,7 @@ export default function MediaCard({
             mediaType={item.media_type}
             max={2}
             size="sm"
-            className="max-h-[26px] overflow-hidden"
+            className="-m-1 max-h-[40px] overflow-hidden p-1"
           />
 
           {item.match_reason ? (
@@ -173,12 +163,9 @@ export default function MediaCard({
             </p>
           ) : (
             attributionTags.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 text-xs font-body text-accent">
-                {attributionTags.slice(0, 2).map((tag, idx) => (
-                  <span key={tag}>
-                    {idx > 0 && <span className="mr-1.5 opacity-50">·</span>}
-                    {tag}
-                  </span>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-body text-accent">
+                {attributionTags.slice(0, 2).map((tag) => (
+                  <span key={tag}>{tag}</span>
                 ))}
               </div>
             )
@@ -186,7 +173,7 @@ export default function MediaCard({
         </div>
 
         {/* Rating Row (the signature) */}
-        <div className="border-t border-rule pt-2 flex flex-wrap items-center gap-2.5 text-xs shrink-0">
+        <div className="border-t border-rule pt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs shrink-0">
           {imdbNum != null && (
             <Rating score={imdbNum} maxScore={10} source="IMDb" size="sm" />
           )}
@@ -210,7 +197,7 @@ export default function MediaCard({
       </div>
 
       {/* Watchlist overlay button */}
-      <div className="absolute top-2.5 right-2.5 z-20">
+      <div className="absolute top-2 right-2 z-20">
         <WatchlistButton item={item} />
       </div>
     </article>

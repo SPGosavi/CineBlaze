@@ -11,7 +11,7 @@ export interface PersonLinksProps {
 }
 
 const LINK_CLASS =
-  "rounded underline-offset-2 transition-colors hover:text-accent hover:underline focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2";
+  "rounded-badge underline-offset-2 transition-colors duration-short ease-out hover:text-accent hover:underline focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2";
 
 /**
  * Comma-separated links to person pages.

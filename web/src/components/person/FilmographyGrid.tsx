@@ -180,7 +180,7 @@ export default function FilmographyGrid({
 
   return (
     <div className="space-y-5">
-      <div className="space-y-2 rounded-well border border-rule bg-paper-2 p-4">
+      <div className="space-y-3 rounded-well border border-rule bg-paper-2 p-4">
         {hasMovies && hasTv && (
           <FilterGroup<TypeFilter>
             label="Type"
@@ -221,7 +221,10 @@ export default function FilmographyGrid({
         />
       </div>
 
-      <p aria-live="polite" className="font-body text-sm text-muted">
+      <p
+        aria-live="polite"
+        className="font-body text-sm text-muted tabular-nums"
+      >
         {results.length === entries.length
           ? `${entries.length} ${entries.length === 1 ? "title" : "titles"}`
           : `${results.length} of ${entries.length} titles`}
@@ -250,6 +253,7 @@ export default function FilmographyGrid({
           <Button
             variant="ghost"
             shape="soft"
+            className="focus-visible:outline-focus active:translate-y-[1px]"
             onClick={() => setVisible((v) => v + PAGE_SIZE)}
           >
             Show more ({results.length - visible} left)

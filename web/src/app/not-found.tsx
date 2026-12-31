@@ -29,11 +29,11 @@ export default function NotFound() {
         </h1>
         <p className="max-w-md text-sm text-muted">
           We couldn&apos;t find that page. Titles live at addresses like{" "}
-          <code className="rounded border border-rule bg-paper-3 px-1.5 py-0.5 font-mono text-xs text-ink">
+          <code className="rounded-badge border border-rule bg-paper-3 px-1.5 py-0.5 font-outlier text-xs text-ink">
             /movie/550
           </code>{" "}
           or{" "}
-          <code className="rounded border border-rule bg-paper-3 px-1.5 py-0.5 font-mono text-xs text-ink">
+          <code className="rounded-badge border border-rule bg-paper-3 px-1.5 py-0.5 font-outlier text-xs text-ink">
             /tv/1396
           </code>
           .

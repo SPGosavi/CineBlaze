@@ -33,7 +33,7 @@ export default async function PersonByNamePage(props: PageProps<"/person">) {
         <FailedToLoad what="this person" reason={result.reason} />
         <Link
           href="/"
-          className="inline-flex rounded font-body text-sm text-ink-2 underline-offset-2 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+          className="inline-flex min-h-[36px] items-center rounded-badge font-body text-sm text-ink-2 underline-offset-2 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2"
         >
           Back to Discover
         </Link>

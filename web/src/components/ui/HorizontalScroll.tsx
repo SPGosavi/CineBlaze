@@ -38,9 +38,12 @@ export default function HorizontalScroll({
     const element = scrollRef.current;
     if (!element) return;
     const amount = element.clientWidth * 0.75;
+    const reduceMotion = window.matchMedia?.(
+      "(prefers-reduced-motion: reduce)"
+    ).matches;
     element.scrollBy({
       left: direction === "left" ? -amount : amount,
-      behavior: "smooth",
+      behavior: reduceMotion ? "auto" : "smooth",
     });
   };
 
@@ -49,8 +52,10 @@ export default function HorizontalScroll({
       <button
         type="button"
         aria-label="Scroll left"
+        tabIndex={showLeft ? undefined : -1}
+        aria-hidden={showLeft ? undefined : true}
         onClick={() => scroll("left")}
-        className={`absolute left-2 top-[35%] -translate-y-1/2 z-20 flex h-10 w-10 items-center justify-center rounded-full border border-rule bg-paper-2 text-ink shadow-md transition-opacity duration-short hover:border-muted/50 hover:text-accent focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-[-2px] active:translate-y-[-45%] ${
+        className={`absolute left-2 top-[35%] -translate-y-1/2 z-20 flex h-10 w-10 items-center justify-center rounded-full border border-rule bg-paper-2 text-ink transition duration-short ease-out motion-reduce:transition-none hover:border-muted/50 hover:bg-paper-3 hover:text-accent focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-55 active:translate-y-[-45%] ${
           showLeft ? "opacity-100" : "opacity-0 pointer-events-none"
         }`}
       >
@@ -68,8 +73,10 @@ export default function HorizontalScroll({
       <button
         type="button"
         aria-label="Scroll right"
+        tabIndex={showRight ? undefined : -1}
+        aria-hidden={showRight ? undefined : true}
         onClick={() => scroll("right")}
-        className={`absolute right-2 top-[35%] -translate-y-1/2 z-20 flex h-10 w-10 items-center justify-center rounded-full border border-rule bg-paper-2 text-ink shadow-md transition-opacity duration-short hover:border-muted/50 hover:text-accent focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-[-2px] active:translate-y-[-45%] ${
+        className={`absolute right-2 top-[35%] -translate-y-1/2 z-20 flex h-10 w-10 items-center justify-center rounded-full border border-rule bg-paper-2 text-ink transition duration-short ease-out motion-reduce:transition-none hover:border-muted/50 hover:bg-paper-3 hover:text-accent focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-55 active:translate-y-[-45%] ${
           showRight ? "opacity-100" : "opacity-0 pointer-events-none"
         }`}
       >
