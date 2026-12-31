@@ -668,6 +668,24 @@ export async function getNativeTmdbRecommendations(
   }
 }
 
+export async function fetchTmdbRecommendationsById(
+  id: number,
+  mediaType: MediaType,
+  source: "recommendations" | "similar" = "recommendations"
+): Promise<BasicTmdbResult[]> {
+  try {
+    const data = await fetchTmdb(
+      `https://api.themoviedb.org/3/${mediaType}/${id}/${source}?api_key=${TMDB_API_KEY}&language=en-US&page=1`
+    );
+    return (data.results ?? [])
+      .map((item) => formatTmdbResult(item, mediaType))
+      .filter((item): item is BasicTmdbResult => item !== null);
+  } catch (e) {
+    log.debug({ err: String(e), id, mediaType }, `[TMDB] ${source} failed`);
+    return [];
+  }
+}
+
 export async function enrichWithDeepData(
   items: BasicTmdbResult[],
   limit: number = 20,

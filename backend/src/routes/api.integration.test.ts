@@ -100,6 +100,23 @@ vi.mock("../services/tmdbService.js", () => ({
   fetchRecommendPool: vi.fn(async () => []),
   enrichWithDeepData: vi.fn(async (items: unknown[]) => items),
   titleSimilarity: vi.fn(() => 1),
+  splitTrailingYear: vi.fn((text: string) => ({ text, year: null })),
+  fetchTmdbRecommendationsById: vi.fn(async () => []),
+  searchTmdbDirectDetailed: vi.fn(async () => ({
+    results: [],
+    people: [],
+    hasTitleMatch: false,
+  })),
+  fetchSuggestions: vi.fn(async (q: string) => [
+    {
+      kind: "title",
+      id: 27205,
+      media_type: "movie",
+      title: `Inception (${q})`,
+      year: "2010",
+      poster_path: null,
+    },
+  ]),
   fetchWatchProviders: vi.fn(async () => ({})),
 }));
 
@@ -297,6 +314,22 @@ describe("API Integration Tests (6B.4)", () => {
     it("rejects a non-numeric id", async () => {
       const res = await withAuth(request(app).get("/api/person/abc"));
       expect(res.status).toBe(400);
+    });
+  });
+
+  describe("GET /api/suggest", () => {
+    it("rejects a one-character query", async () => {
+      const res = await withAuth(request(app).get("/api/suggest?q=a"));
+      expect(res.status).toBe(400);
+    });
+
+    it("returns suggestions", async () => {
+      const res = await withAuth(request(app).get("/api/suggest?q=incep"));
+      expect(res.status).toBe(200);
+      expect(res.body.suggestions[0]).toMatchObject({
+        kind: "title",
+        id: 27205,
+      });
     });
   });
 

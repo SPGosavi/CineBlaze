@@ -156,4 +156,16 @@ describe("aiService grounding and prompt safeguards", () => {
     expect(genericQuery.is_generic).toBe(true);
     expect(groqChat).not.toHaveBeenCalled();
   });
+
+  it("extractStructuredParamsLocal reads exclusions, runtime, platforms and year ranges", () => {
+    const params = extractStructuredParamsLocal(
+      "thriller on netflix, not horror, under 2 hours, after 2015"
+    );
+    const year = new Date().getFullYear();
+    expect(params.genres).toEqual(["thriller"]);
+    expect(params.exclude_genres).toEqual(["horror"]);
+    expect(params.max_runtime).toBe(120);
+    expect(params.providers).toEqual(["netflix"]);
+    expect(params.era).toBe(`2016-${year}`);
+  });
 });

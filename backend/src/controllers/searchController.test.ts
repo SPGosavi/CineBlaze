@@ -39,6 +39,8 @@ vi.mock("../services/tmdbService.js", () => ({
   })),
   fetchSuggestions: vi.fn(async () => []),
   titleSimilarity: vi.fn(() => 0),
+  splitTrailingYear: vi.fn((text: string) => ({ text, year: null })),
+  fetchTmdbRecommendationsById: vi.fn(async () => []),
   fetchWatchProviders: vi.fn(async () => []),
   fetchRecommendPool: vi.fn(async () => []),
 }));
@@ -68,11 +70,18 @@ import {
   fetchEnrichedData,
   getNativeTmdbRecommendations,
   searchTmdbDirect,
+  titleSimilarity,
   searchTmdbDirectDetailed,
 } from "../services/tmdbService.js";
 import { semanticSearchByQuery } from "../services/embeddingService.js";
 import * as cache from "../cache/index.js";
-import { findMovies, directSearch, getSimilar } from "./searchController.js";
+import {
+  findMovies,
+  directSearch,
+  getSimilar,
+  isGenericBrowsingQuery,
+  isLikelyTitleQuery,
+} from "./searchController.js";
 
 function createMockRes() {
   const headers = new Map<string, string>();
@@ -372,5 +381,53 @@ describe("searchController getSimilar", () => {
       }),
       86400
     );
+  });
+});
+
+describe("query routing heuristics", () => {
+  it.each(["Inception", "Dune 2021", "Parasite"])(
+    "treats %j as a title",
+    (query) => {
+      expect(isLikelyTitleQuery(query)).toBe(true);
+    }
+  );
+
+  it.each([
+    "man who forgets everything every day",
+    "girl stuck in a time loop",
+    "story about a heist",
+  ])("treats %j as a description", (query) => {
+    expect(isLikelyTitleQuery(query)).toBe(false);
+  });
+
+  it("matches plot words as whole words only", () => {
+    // "germany" contains "man", "whose" contains "who"
+    expect(isLikelyTitleQuery("Germany Year Zero")).toBe(true);
+    expect(isGenericBrowsingQuery("aboutface movies")).toBe(true);
+  });
+});
+
+describe("findMovies title probe", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("routes a title containing plot words to the title fast path", async () => {
+    vi.mocked(searchTmdbDirect).mockResolvedValueOnce([
+      { id: 1726, title: "Iron Man", media_type: "movie" } as never,
+    ]);
+    vi.mocked(titleSimilarity).mockReturnValue(1);
+
+    const req = {
+      body: { description: "Iron Man", mode: "ai" },
+      user: null,
+    } as unknown as Request;
+    const res = createMockRes();
+    await findMovies(req as any, res as unknown as Response);
+
+    expect(res.headers.get("x-resolved-by")).toBe("title");
+    expect(callGroqWithFallback).not.toHaveBeenCalled();
+    expect(searchTmdbDirect).toHaveBeenCalledTimes(1);
+    vi.mocked(titleSimilarity).mockReturnValue(0);
   });
 });

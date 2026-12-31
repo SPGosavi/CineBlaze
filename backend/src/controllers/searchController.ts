@@ -19,7 +19,16 @@ import {
   fetchSuggestions,
   fetchWatchProviders,
   fetchRecommendPool,
+  fetchTmdbRecommendationsById,
+  splitTrailingYear,
+  titleSimilarity,
 } from "../services/tmdbService.js";
+import {
+  pickRelatedCandidates,
+  rankAiMatches,
+  type AiMatch,
+  type RankingConstraints,
+} from "../services/aiRanking.js";
 import { getPerson } from "../services/personService.js";
 import {
   indexMediaEmbeddings,
@@ -32,6 +41,7 @@ import {
 } from "../services/theatricalService.js";
 import { getLanguageCodes, getGenreIds } from "../utils/languageMap.js";
 import { splitRefinementQuery } from "../utils/queryParser.js";
+import { eraToDateRange } from "../utils/queryConstraints.js";
 import { directSearchSchema } from "../middleware/validate.js";
 import {
   MediaDetailsRequest,
@@ -39,6 +49,7 @@ import {
   GetSimilarRequest,
   MediaExtrasRequest,
   AiSuggestion,
+  BasicTmdbResult,
   StructuredParams,
   MoviesResponse,
   SimilarResponse,
@@ -59,6 +70,9 @@ import {
 } from "../db/repositories.js";
 
 const log = childLogger("search");
+
+/** AI answers shorter than this are topped up with related titles. */
+const AI_MIN_RESULTS = 6;
 
 const MOOD_TO_GENRES: Record<string, string[]> = {
   "dark-mysterious": ["Thriller", "Mystery", "Crime"],
@@ -224,34 +238,15 @@ export const getMediaDetails = async (
  *  2. It's longer than 4 words — real movie/show titles are almost always short;
  *     anything longer is more likely a sentence describing the plot.
  */
-function isLikelyTitleQuery(query: string): boolean {
+/** Words that make a short query read like a plot, matched as whole words. */
+const PLOT_WORD_PATTERN =
+  /\b(?:about|story|where|who|man|woman|boy|girl|based on|set in|finds|journey|controlling|kills|loves|escapes|seeks|discovers)\b/i;
+
+export function isLikelyTitleQuery(query: string): boolean {
   if (!query) return false;
 
   const q = query.toLowerCase().trim();
-
-  // Plot-style indicators (verbs, conjunctions, pronouns)
-  const plotKeywords = [
-    "about",
-    "story",
-    "where",
-    "who",
-    "man",
-    "woman",
-    "boy",
-    "girl",
-    "based on",
-    "set in",
-    "finds",
-    "journey",
-    "controlling",
-    "kills",
-    "loves",
-    "escapes",
-    "seeks",
-    "discovers",
-  ];
-
-  if (plotKeywords.some((k) => q.includes(k))) return false;
+  if (PLOT_WORD_PATTERN.test(q)) return false;
 
   // Too long or has too many spaces → likely a description
   const words = q.split(/\s+/);
@@ -261,6 +256,28 @@ function isLikelyTitleQuery(query: string): boolean {
   return true;
 }
 
+/** Queries this short are worth one TMDB lookup to check for a title. */
+const TITLE_PROBE_MAX_WORDS = 5;
+/** A probe hit this close to the query is treated as a title search. */
+const TITLE_PROBE_MIN_SIMILARITY = 0.85;
+/** Below this, a heuristic title match is noise for a 3+ word query. */
+const TITLE_FAST_PATH_MIN_SIMILARITY = 0.6;
+
+/** Best title similarity among the top few direct-search hits. */
+function bestTitleSimilarity(
+  query: string,
+  results: BasicTmdbResult[]
+): number {
+  const cleaned = splitTrailingYear(
+    query.replace(/\b(?:movies?|films?|shows?|series)\b/gi, " ")
+  ).text;
+  return results
+    .slice(0, 3)
+    .reduce(
+      (best, item) => Math.max(best, titleSimilarity(cleaned, item.title)),
+      0
+    );
+}
 /**
  * Detects generic browsing-style queries that are too vague for AI
  * and would be better served by direct TMDB search.
@@ -273,7 +290,7 @@ function isLikelyTitleQuery(query: string): boolean {
  *  - "shah rukh khan films"
  *  - "recent thriller movies"
  */
-function isGenericBrowsingQuery(query: string): boolean {
+export function isGenericBrowsingQuery(query: string): boolean {
   if (!query) return false;
   const q = query.toLowerCase().trim();
 
@@ -301,7 +318,7 @@ function isGenericBrowsingQuery(query: string): boolean {
       "kills",
       "loves",
     ];
-    if (!plotWords.some((pw) => prefix.includes(pw))) {
+    if (!plotWords.some((pw) => new RegExp(`\\b${pw}\\b`).test(prefix))) {
       log.debug(
         `[Search] Detected generic browsing query (suffix pattern): "${q}"`
       );
@@ -313,7 +330,7 @@ function isGenericBrowsingQuery(query: string): boolean {
     const match = q.match(genericPrefixPattern);
     const middle = match![2];
     const plotWords = ["about", "where", "who", "story", "based on", "set in"];
-    if (!plotWords.some((pw) => middle.includes(pw))) {
+    if (!plotWords.some((pw) => new RegExp(`\\b${pw}\\b`).test(middle))) {
       log.debug(
         `[Search] Detected generic browsing query (prefix pattern): "${q}"`
       );
@@ -561,9 +578,34 @@ export const findMovies = async (
 
     let aiResults: AiSuggestion[] = [];
     const { baseQuery, refinements } = splitRefinementQuery(description);
-    const isTitle = refinements.length === 0 && isLikelyTitleQuery(description);
     const isGeneric =
       refinements.length === 0 && isGenericBrowsingQuery(description);
+    const wordCount = baseQuery.split(/\s+/).filter(Boolean).length;
+    let isTitle = refinements.length === 0 && isLikelyTitleQuery(description);
+    let titleResults: BasicTmdbResult[] | null = null;
+
+    // Title probe: "Iron Man", "Gone Girl" or "Who Am I" contain plot words
+    // but are titles. One cheap TMDB lookup settles it before an LLM call.
+    if (
+      mode !== "recommend" &&
+      refinements.length === 0 &&
+      !isTitle &&
+      !isGeneric &&
+      wordCount <= TITLE_PROBE_MAX_WORDS
+    ) {
+      try {
+        titleResults = await searchTmdbDirect(description);
+        if (
+          bestTitleSimilarity(description, titleResults) >=
+          TITLE_PROBE_MIN_SIMILARITY
+        ) {
+          log.debug(`[Search] Title probe matched "${description}".`);
+          isTitle = true;
+        }
+      } catch (error) {
+        log.debug({ err: String(error) }, "[Search] Title probe failed");
+      }
+    }
 
     const trySemanticFallback = async (
       query: string,
@@ -608,16 +650,9 @@ export const findMovies = async (
       }
 
       if (structuredParams) {
-        let dateGte = "";
-        let dateLte = "";
-        if (structuredParams.era) {
-          const eraMatch = structuredParams.era.match(/(\d{4})s?/);
-          if (eraMatch) {
-            const year = parseInt(eraMatch[1], 10);
-            dateGte = `${year}-01-01`;
-            dateLte = `${year + 9}-12-31`;
-          }
-        }
+        const eraRange = eraToDateRange(structuredParams.era);
+        const dateGte = eraRange?.gte ?? "";
+        const dateLte = eraRange?.lte ?? "";
 
         const languageCodes = getLanguageCodes(structuredParams.language);
         const languageCode = languageCodes[0] || "";
@@ -721,9 +756,16 @@ export const findMovies = async (
     if (mode !== "recommend" && isTitle) {
       log.debug("[Search] Detected title query. Skipping AI Search.");
 
-      const directResults = await searchTmdbDirect(description);
+      const directResults =
+        titleResults ?? (await searchTmdbDirect(description));
+      // Quality gate: a 3+ word query whose best hit is a weak title match is
+      // probably a description after all.
+      const weak =
+        wordCount >= 3 &&
+        bestTitleSimilarity(description, directResults) <
+          TITLE_FAST_PATH_MIN_SIMILARITY;
 
-      if (directResults.length > 0) {
+      if (directResults.length > 0 && !weak) {
         const enriched = await enrichWithDeepData(directResults);
         await respond(enriched, "title", 3600);
         return;
@@ -819,6 +861,11 @@ export const findMovies = async (
         structuredParams.media_types[0] === "movie");
     const strictMediaType = userWantsTV !== userWantsMovie;
 
+    const rankingConstraints: RankingConstraints = {
+      params: structuredParams,
+      languages: expectedLanguages,
+    };
+
     const resolveAiSuggestions = async (
       suggestions: AiSuggestion[]
     ): Promise<EnrichedMedia[]> => {
@@ -839,7 +886,47 @@ export const findMovies = async (
           );
         })
       );
-      return results.filter(Boolean) as EnrichedMedia[];
+      const matches: AiMatch[] = [];
+      results.forEach((item, index) => {
+        if (item) matches.push({ item, suggestion: suggestions[index] });
+      });
+      return rankAiMatches(baseQuery, matches, rankingConstraints);
+    };
+
+    /**
+     * "You may also mean": tops a short AI answer up to six titles from the
+     * best match's TMDB recommendations. No extra LLM call.
+     */
+    const withRelatedFill = async (
+      movies: EnrichedMedia[]
+    ): Promise<EnrichedMedia[]> => {
+      const need = AI_MIN_RESULTS - movies.length;
+      if (mode !== "ai" || movies.length === 0 || need <= 0) return movies;
+      try {
+        const top = movies[0];
+        const candidates = await fetchTmdbRecommendationsById(
+          top.id,
+          top.media_type
+        );
+        const picks = pickRelatedCandidates(
+          candidates,
+          movies,
+          rankingConstraints,
+          need
+        );
+        if (picks.length === 0) return movies;
+        const related = await enrichWithDeepData(picks, picks.length);
+        return [
+          ...movies,
+          ...related.map((item) => ({
+            ...item,
+            match_kind: "related" as const,
+          })),
+        ];
+      } catch (error) {
+        log.debug({ err: String(error) }, "[Search] Related fill skipped");
+        return movies;
+      }
     };
 
     const isShortQuery = baseQuery.split(/\s+/).filter(Boolean).length < 8;
@@ -904,6 +991,7 @@ export const findMovies = async (
     }
 
     if (foundMovies.length > 0) {
+      foundMovies = await withRelatedFill(foundMovies);
       await respond(foundMovies, "ai", 86400);
       return;
     }

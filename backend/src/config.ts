@@ -325,12 +325,15 @@ export const TAVILY_TIMEOUT_MS =
  * Comma-separated grounding source toggles for safe A/B retrieval experiments.
  *
  * Example:
- *   GROUNDING_SOURCES=wiki,tmdb,keyword,actor,discover
+ *   GROUNDING_SOURCES=wiki,tmdb,keyword,actor,director,discover,semantic
  *
  * When unset, all sources stay enabled.
  */
 export const GROUNDING_SOURCES = new Set(
-  (process.env.GROUNDING_SOURCES || "wiki,tmdb,ddg,actor,discover,keyword")
+  (
+    process.env.GROUNDING_SOURCES ||
+    "wiki,tmdb,ddg,actor,director,discover,keyword,semantic"
+  )
     .split(",")
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean)
