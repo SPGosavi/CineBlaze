@@ -102,6 +102,8 @@ vi.mock("../services/tmdbService.js", () => ({
   titleSimilarity: vi.fn(() => 1),
   splitTrailingYear: vi.fn((text: string) => ({ text, year: null })),
   fetchTmdbRecommendationsById: vi.fn(async () => []),
+  resolveKeywordIds: vi.fn(async () => []),
+  normalizeTitle: (value: string) => value.toLowerCase(),
   searchTmdbDirectDetailed: vi.fn(async () => ({
     results: [],
     people: [],

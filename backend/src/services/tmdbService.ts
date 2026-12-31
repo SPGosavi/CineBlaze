@@ -582,53 +582,147 @@ export async function fetchSuggestions(query: string): Promise<Suggestion[]> {
   return [...titles.slice(0, 6 - people.length), ...people];
 }
 
-export async function fetchRecommendPool(
-  languageCode: string,
-  genreIds: number[],
-  mediaType: MediaType,
-  dateGte: string,
-  dateLte: string
-): Promise<BasicTmdbResult[]> {
-  try {
-    // Pipe = OR in TMDB's discover API; comma = AND (requires every listed
-    // genre on the same title at once). Callers here pass several
-    // mood-expanded/related genres meaning "match any of these" — with a
-    // comma join, TMDB was instead asked for titles carrying *all* of them
-    // simultaneously, which is often an empty intersection (e.g. the
-    // "epic adventure" mood expands to Adventure+Action+Fantasy+War, and
-    // very few movies carry all four). This is what made several mood chips
-    // reliably return "No Matches Found" while others, whose genre sets
-    // happened to co-occur more often, appeared to work.
-    const genreParam =
-      genreIds.length > 0 ? `&with_genres=${genreIds.join("|")}` : "";
-    const langParam = languageCode
-      ? `&with_original_language=${languageCode}`
-      : "";
-    const dateField =
-      mediaType === "tv" ? "first_air_date" : "primary_release_date";
-    const gteParam = dateGte ? `&${dateField}.gte=${dateGte}` : "";
-    const lteParam = dateLte ? `&${dateField}.lte=${dateLte}` : "";
-
-    const url = `https://api.themoviedb.org/3/discover/${mediaType}?api_key=${TMDB_API_KEY}${langParam}${genreParam}${gteParam}${lteParam}&sort_by=popularity.desc&page=1`;
-    log.debug(`[TMDB] Fetching recommend pool: ${url}`);
-
-    // `fetchTmdb` retries transient failures (connection resets, 5xx, 429
-    // with backoff) — a single dropped connection here used to kill the
-    // entire recommend-mode request with no second chance, which is exactly
-    // the kind of flake observed hitting TMDB from this environment.
-    const data = await fetchTmdb(url);
-    if (!data.results) return [];
-
-    return data.results
-      .slice(0, 20)
-      .map((item) => formatTmdbResult(item, mediaType))
-      .filter((item): item is BasicTmdbResult => item !== null);
-  } catch (e) {
-    log.error({ err: String(e) }, "[TMDB] Recommend Pool Fetch Failed:");
-    return [];
-  }
+export interface RecommendPoolOptions {
+  mediaType: MediaType;
+  languageCode?: string;
+  /** Any of these genres (OR). */
+  genreIds?: number[];
+  excludeGenreIds?: number[];
+  dateGte?: string;
+  dateLte?: string;
+  /** Any of these TMDB keyword ids (OR). */
+  keywordIds?: number[];
+  maxRuntime?: number | null;
+  providerIds?: number[];
+  watchRegion?: string;
+  /** Popularity pages to fetch (the top-rated list is always one page). */
+  pages?: number;
 }
 
+/** Builds a `/discover` URL for the recommendation pool. Exported for tests. */
+export function buildRecommendPoolUrl(
+  options: RecommendPoolOptions,
+  sort: "popularity.desc" | "vote_average.desc",
+  page: number
+): string {
+  const {
+    mediaType,
+    languageCode,
+    genreIds = [],
+    excludeGenreIds = [],
+    dateGte,
+    dateLte,
+    keywordIds = [],
+    maxRuntime,
+    providerIds = [],
+    watchRegion = "IN",
+  } = options;
+
+  const params = new URLSearchParams({
+    api_key: TMDB_API_KEY,
+    sort_by: sort,
+    include_adult: "false",
+    page: String(page),
+    // Top-rated lists need a higher floor so a 10/10 from five votes cannot
+    // lead the pool; popularity lists only need to skip near-empty entries.
+    "vote_count.gte": String(
+      sort === "vote_average.desc" ? (mediaType === "tv" ? 80 : 200) : 30
+    ),
+  });
+  // Pipe = OR in TMDB's discover API; comma = AND (requires every listed
+  // genre on the same title at once). Callers pass several mood-expanded
+  // genres meaning "any of these" — an AND here was often an empty
+  // intersection and made some mood chips return nothing.
+  if (genreIds.length > 0) params.set("with_genres", genreIds.join("|"));
+  if (excludeGenreIds.length > 0) {
+    params.set("without_genres", excludeGenreIds.join(","));
+  }
+  if (languageCode) params.set("with_original_language", languageCode);
+  const dateField =
+    mediaType === "tv" ? "first_air_date" : "primary_release_date";
+  if (dateGte) params.set(`${dateField}.gte`, dateGte);
+  if (dateLte) params.set(`${dateField}.lte`, dateLte);
+  if (keywordIds.length > 0) params.set("with_keywords", keywordIds.join("|"));
+  if (maxRuntime) params.set("with_runtime.lte", String(maxRuntime));
+  if (providerIds.length > 0) {
+    params.set("with_watch_providers", providerIds.join("|"));
+    params.set("watch_region", watchRegion);
+  }
+
+  return `https://api.themoviedb.org/3/discover/${mediaType}?${params.toString()}`;
+}
+
+/**
+ * Candidate pool for recommendations: popular titles (`pages` pages) and the
+ * best-rated page, interleaved and de-duplicated, so the pool is neither only
+ * blockbusters nor only obscure acclaimed titles.
+ */
+export async function fetchRecommendPool(
+  options: RecommendPoolOptions
+): Promise<BasicTmdbResult[]> {
+  const pages = Math.max(1, Math.min(options.pages ?? 2, 3));
+  const urls = [
+    ...Array.from({ length: pages }, (_, i) =>
+      buildRecommendPoolUrl(options, "popularity.desc", i + 1)
+    ),
+    buildRecommendPoolUrl(options, "vote_average.desc", 1),
+  ];
+  log.debug({ urls: urls.length }, "[TMDB] Fetching recommend pool");
+
+  // `fetchTmdb` retries transient failures; one failed list just shrinks
+  // the pool instead of failing the request.
+  const settled = await Promise.allSettled(urls.map((url) => fetchTmdb(url)));
+  const lists = settled.map((result) =>
+    result.status === "fulfilled"
+      ? (result.value.results ?? [])
+          .map((item) => formatTmdbResult(item, options.mediaType))
+          .filter((item): item is BasicTmdbResult => item !== null)
+      : []
+  );
+  if (settled.every((result) => result.status === "rejected")) {
+    log.error("[TMDB] Recommend pool fetch failed for every list");
+  }
+
+  const popular = lists.slice(0, pages).flat();
+  const topRated = lists[pages] ?? [];
+  const interleaved: BasicTmdbResult[] = [];
+  const longest = Math.max(popular.length, topRated.length);
+  for (let i = 0; i < longest; i++) {
+    // Two popular titles per top-rated one keeps the pool approachable.
+    if (popular[2 * i]) interleaved.push(popular[2 * i]);
+    if (popular[2 * i + 1]) interleaved.push(popular[2 * i + 1]);
+    if (topRated[i]) interleaved.push(topRated[i]);
+  }
+
+  const seen = new Set<number>();
+  return interleaved.filter((item) => {
+    if (seen.has(item.id)) return false;
+    seen.add(item.id);
+    return true;
+  });
+}
+
+/** Resolves free-text plot words to TMDB keyword ids (best effort). */
+export async function resolveKeywordIds(
+  terms: string[],
+  perTerm = 2
+): Promise<number[]> {
+  const lists = await Promise.allSettled(
+    terms.map(async (term) => {
+      const data = (await fetchTmdb(
+        `https://api.themoviedb.org/3/search/keyword?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(term)}&page=1`
+      )) as unknown as { results?: { id: number }[] };
+      return (data.results ?? []).slice(0, perTerm).map((k) => k.id);
+    })
+  );
+  return [
+    ...new Set(
+      lists.flatMap((result) =>
+        result.status === "fulfilled" ? result.value : []
+      )
+    ),
+  ];
+}
 export async function getNativeTmdbRecommendations(
   title: string,
   year: string | undefined,

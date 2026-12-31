@@ -32,7 +32,8 @@ export const CacheKeys = {
   trending: (shelf: string) => `trending:${shelf}`,
   trendingPrefix: "trending:",
   search: (mode: string, description: string) =>
-    `search:${mode}:${description.toLowerCase().trim()}`,
+    // v2: recommend answers became 12 index-ranked titles with reasons.
+    `search:${mode === "recommend" ? "recommend:v2" : mode}:${description.toLowerCase().trim()}`,
   searchPrefix: "search:",
   directSearch: (query: string) =>
     `directSearch:v2:${query.toLowerCase().trim()}`,

@@ -1181,39 +1181,63 @@ export async function callGroqSimilar(
 
 // ─── Recommend (AI-Powered) ──────────────────────────────────────────────
 
+const recommendPickSchema = z.object({
+  index: z.number().int(),
+  reason: z
+    .string()
+    .transform((value) => value.trim().slice(0, 200))
+    .catch(""),
+});
+
+const recommendEnvelopeSchema = z.object({
+  results: z.array(recommendPickSchema).max(8).default([]),
+});
+
+export interface RecommendPick {
+  /** Position in the pool that was sent to the model. */
+  index: number;
+  reason: string;
+}
+
+/**
+ * Ranks a TMDB candidate pool for a mood/vibe request. The model answers
+ * with pool indices, so every pick maps straight back to a real TMDB item —
+ * no second title search, and no way to smuggle in an invented title.
+ * Out-of-range and duplicate indices are dropped.
+ */
 export async function callGroqRecommend(
   userQuery: string,
   pool: import("../types/index.js").BasicTmdbResult[]
-): Promise<AiSuggestion[]> {
+): Promise<RecommendPick[]> {
   const poolContext = pool
     .map((item, index) => {
       const year = (item.release_date || "").substring(0, 4);
-      return `[${index}] ${item.title} (${year}) [${item.media_type}]: ${item.overview}`;
+      const genres = (item.genres ?? []).slice(0, 3).join(", ");
+      return `[${index}] ${item.title} (${year}) [${item.media_type}${genres ? `; ${genres}` : ""}]: ${(item.overview || "").slice(0, 220)}`;
     })
     .join("\n");
 
-  const systemPrompt = `You are a precise media recommendation expert.
-    Task: The user has requested a recommendation. We have filtered a candidate pool from TMDB using the user's genre/language/era constraints. 
-    You must select the top 1-5 titles from this specific candidate pool that best match the user's detailed plot or vibe request.
+  const systemPrompt = `You are a precise film and TV recommendation expert.
+    The candidate pool below was already filtered from TMDB by the user's genre, language and era constraints.
+    Pick the titles from the pool that best fit the user's request — their mood, themes and any plot ideas — best first.
 
     Candidate Pool:
     ${poolContext}
 
     Rules:
-    1. Select up to 5 titles from the Candidate Pool provided above.
-    2. Rank them by how well they match the user's request.
-    3. Return ONLY titles that exist in the candidate pool. Do not invent titles or bring in outside titles.
-    4. Provide a valid JSON object with a "results" key containing the array of matches. No markdown, no commentary.
-    Format: {"results": [{"title": "Title", "year": "YYYY", "media_type": "movie or tv"}]}`;
+    1. Choose 5-8 titles, referring to each by its [index] in the pool. Never invent titles.
+    2. Prefer variety: avoid picking several entries of the same franchise.
+    3. For each pick give a "reason": one sentence of at most 120 characters on why it fits this request, mentioning something concrete about the title.
+    4. Output a JSON object only, no markdown: {"results": [{"index": 3, "reason": "..."}]}`;
 
   const messages: ChatMessage[] = [
     { role: "system", content: systemPrompt },
-    { role: "user", content: `Rank the best matches for: ${userQuery}` },
+    { role: "user", content: `Recommend from the pool for: ${userQuery}` },
   ];
 
   try {
     const content = await groqChat(messages, {
-      temperature: 0.1,
+      temperature: 0.2,
       maxTokens: 2048,
       responseFormat: {
         type: "json_schema",
@@ -1226,16 +1250,15 @@ export async function callGroqRecommend(
             properties: {
               results: {
                 type: "array",
-                maxItems: 5,
+                maxItems: 8,
                 items: {
                   type: "object",
                   additionalProperties: false,
                   properties: {
-                    title: { type: "string" },
-                    year: { type: "string" },
-                    media_type: { type: "string", enum: ["movie", "tv"] },
+                    index: { type: "integer" },
+                    reason: { type: "string" },
                   },
-                  required: ["title", "year", "media_type"],
+                  required: ["index", "reason"],
                 },
               },
             },
@@ -1245,13 +1268,33 @@ export async function callGroqRecommend(
       },
       label: "callGroqRecommend",
     });
-    return parseSuggestionsSafe(content, "callGroqRecommend");
+
+    const parsed = recommendEnvelopeSchema.safeParse(
+      parseJsonObjectSafe(content, "callGroqRecommend")
+    );
+    if (!parsed.success) {
+      log.warn(
+        { err: parsed.error.message },
+        "[AI Recommend] Invalid ranking payload"
+      );
+      return [];
+    }
+
+    const seen = new Set<number>();
+    return parsed.data.results.filter(({ index }) => {
+      if (index < 0 || index >= pool.length || seen.has(index)) return false;
+      seen.add(index);
+      return true;
+    });
   } catch (e: any) {
+    if (e instanceof LlmResponseValidationError) {
+      log.warn({ err: e.message }, "[AI Recommend] Unparseable ranking");
+      return [];
+    }
     log.error({ err: String(e.message) }, "[AI Recommend] Error:");
     throw e;
   }
 }
-
 // ─── Core AI Identification Request ─────────────────────────────────────────
 
 async function makeGroqRequest(
