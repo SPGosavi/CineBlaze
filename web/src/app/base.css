@@ -24,9 +24,49 @@ body {
 ::selection {
   background: color-mix(in oklab, var(--color-accent) 35%, transparent);
 }
-:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
+}
+:where(
+  button:not(:disabled),
+  [role="button"],
+  [role="option"],
+  [role="tab"],
+  summary,
+  label[for],
+  select
+) {
+  cursor: pointer;
+}
+:where(a, button, summary, input, select, textarea, [role="button"]) {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.skip-link {
+  position: fixed;
+  top: var(--space-xs);
+  left: var(--space-xs);
+  z-index: var(--z-tooltip);
+  padding: var(--space-xs) var(--space-md);
+  border-radius: var(--radius-control);
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+  font-weight: 500;
+  text-decoration: none;
+  transform: translateY(-200%);
+}
+.skip-link:focus-visible {
+  transform: none;
+  outline-color: var(--color-ink);
+}
+input::placeholder,
+textarea::placeholder {
+  color: color-mix(in oklab, var(--color-muted) 80%, transparent);
+  opacity: 1;
+}
+::-webkit-search-cancel-button {
+  display: none;
 }
 :where(a, button, [role="button"]):active {
   transform: translateY(1px);

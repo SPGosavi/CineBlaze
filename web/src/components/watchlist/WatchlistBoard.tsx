@@ -1,14 +1,8 @@
 "use client";
 
 import { useMemo, useState, useEffect } from "react";
-import Link from "next/link";
 import { AlertTriangle, Filter, Languages, CalendarRange } from "lucide-react";
-import type {
-  WatchlistItem,
-  MediaType,
-  WatchlistStatus,
-} from "@cineblaze/shared";
-import { firebaseInitialized } from "@/lib/firebase";
+import type { MediaType, WatchlistStatus } from "@cineblaze/shared";
 import { useWatchlistContext } from "@/contexts/WatchlistContext";
 import {
   WatchlistDragProvider,
@@ -63,7 +57,7 @@ function MobileStatusTabs({
     <div
       role="tablist"
       aria-label="Watchlist status"
-      className="flex w-full gap-1 rounded-full border border-rule bg-paper-2 p-1 md:hidden"
+      className="flex w-full gap-1 rounded-[10px] border border-rule bg-paper-2 p-1 md:hidden"
     >
       {(["want", "watched"] as const).map((status) => {
         const isDropTarget =
@@ -87,17 +81,17 @@ function MobileStatusTabs({
             onDrop={(e) => {
               onDropInColumn(e, status);
             }}
-            className={`relative flex-1 rounded-full px-4 py-2 font-body text-xs sm:text-sm font-medium transition-colors duration-short focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-1 active:translate-y-[1px] ${
+            className={`relative flex min-h-[40px] flex-1 items-center justify-center rounded-control border px-4 py-2 font-body text-xs sm:text-sm font-medium transition-colors duration-short focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px] ${
               isDropTarget
-                ? "bg-accent/20 border border-accent text-accent"
+                ? "bg-accent/20 border-accent text-accent"
                 : mobileStatus === status
-                  ? "bg-accent text-accent-ink shadow-sm"
-                  : "text-muted hover:text-ink hover:bg-paper-3/50"
+                  ? "border-transparent bg-accent text-accent-ink shadow-sm"
+                  : "border-transparent text-muted hover:text-ink hover:bg-paper-3/50"
             }`}
           >
             {status === "want" ? "Want to watch" : "Watched"}
             {isDropTarget && (
-              <span className="absolute -top-2 left-1/2 -translate-x-1/2 rounded-full bg-accent px-2 py-0.5 text-[9px] font-medium text-accent-ink shadow">
+              <span className="absolute -top-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-badge bg-accent px-2 py-0.5 text-xs font-medium text-accent-ink shadow">
                 Drop to move
               </span>
             )}
@@ -242,7 +236,8 @@ export default function WatchlistBoard() {
             {/* Movies vs TV series segmented control */}
             <div
               role="tablist"
-              className="flex w-full gap-1 rounded-full border border-rule bg-paper-2 p-1 md:w-auto"
+              aria-label="Media type"
+              className="flex w-full gap-1 rounded-[10px] border border-rule bg-paper-2 p-1 md:w-auto"
             >
               {(["movie", "tv"] as const).map((type) => (
                 <button
@@ -250,7 +245,7 @@ export default function WatchlistBoard() {
                   role="tab"
                   aria-selected={mediaType === type}
                   onClick={() => switchType(type)}
-                  className={`flex-1 rounded-full px-5 py-1.5 font-body text-xs sm:text-sm font-medium transition-colors duration-short focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-1 active:translate-y-[1px] md:flex-none ${
+                  className={`flex min-h-[40px] flex-1 items-center justify-center rounded-control px-5 py-1.5 font-body text-xs sm:text-sm font-medium transition-colors duration-short focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px] md:min-h-[32px] md:flex-none ${
                     mediaType === type
                       ? "bg-accent text-accent-ink shadow-sm"
                       : "text-muted hover:text-ink hover:bg-paper-3/50"
@@ -271,7 +266,7 @@ export default function WatchlistBoard() {
         </header>
 
         {error && (
-          <p className="mb-4 flex items-center gap-2 rounded-lg border border-error/40 bg-error/10 px-4 py-3 font-body text-sm text-error">
+          <p className="mb-4 flex items-center gap-2 rounded-control border border-error/40 bg-error/10 px-4 py-3 font-body text-sm text-error">
             <AlertTriangle size={16} aria-hidden="true" /> {error}
           </p>
         )}
@@ -281,7 +276,7 @@ export default function WatchlistBoard() {
             {Array.from({ length: 2 }).map((_, index) => (
               <div
                 key={index}
-                className="h-64 flex-1 animate-pulse rounded-well border border-rule bg-paper-2/40"
+                className="h-64 flex-1 motion-safe:animate-pulse rounded-well border border-rule bg-paper-2/40"
               />
             ))}
           </div>

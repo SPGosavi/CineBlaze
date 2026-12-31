@@ -293,7 +293,7 @@ export default async function MediaDetailPage(
         <div className="flex flex-col space-y-5">
           {/* Metadata badges & ratings */}
           <div className="flex flex-wrap items-center gap-3">
-            <span className="rounded-full border border-rule bg-paper-2 px-3 py-0.5 text-xs font-medium text-ink">
+            <span className="rounded-badge border border-rule bg-paper-2 px-2 py-0.5 text-xs leading-4 font-medium text-ink">
               {isTv ? "Series" : "Film"}
             </span>
 
@@ -341,9 +341,9 @@ export default async function MediaDetailPage(
 
           {/* Director / Creator & Language */}
           {(item.director !== "Unknown" || language) && (
-            <p className="text-sm font-body text-muted max-w-[48ch]">
+            <p className="flex max-w-[48ch] flex-wrap items-center gap-x-3 gap-y-1 font-body text-sm text-muted">
               {item.director !== "Unknown" && (
-                <>
+                <span>
                   {isTv ? "Created by" : "Directed by"}{" "}
                   <PersonLinks
                     people={item.directors}
@@ -351,22 +351,27 @@ export default async function MediaDetailPage(
                     role="directing"
                     className="font-medium text-ink"
                   />
-                </>
-              )}
-              {item.director !== "Unknown" && language && (
-                <span aria-hidden="true" className="mx-2 text-rule">
-                  ·
                 </span>
               )}
-              {language && languageHref ? (
-                <Link
-                  href={languageHref}
-                  className="rounded underline-offset-2 transition-colors hover:text-accent hover:underline focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2"
+              {language && (
+                <span
+                  className={
+                    item.director !== "Unknown"
+                      ? "border-l border-rule pl-3"
+                      : undefined
+                  }
                 >
-                  {language}
-                </Link>
-              ) : (
-                language && <span>{language}</span>
+                  {languageHref ? (
+                    <Link
+                      href={languageHref}
+                      className="rounded-badge underline-offset-2 transition-colors duration-short ease-out hover:text-accent hover:underline focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2"
+                    >
+                      {language}
+                    </Link>
+                  ) : (
+                    language
+                  )}
+                </span>
               )}
             </p>
           )}
@@ -377,7 +382,7 @@ export default async function MediaDetailPage(
               <Label as="h2" size="xs">
                 Starring
               </Label>
-              <p className="text-sm font-body text-ink/90 leading-relaxed max-w-[48ch]">
+              <p className="text-sm font-body text-ink-2 leading-relaxed max-w-[48ch]">
                 {item.cast.slice(0, 10).join(", ")}
               </p>
             </section>
@@ -388,7 +393,7 @@ export default async function MediaDetailPage(
             <Label as="h2" size="xs">
               Synopsis
             </Label>
-            <p className="text-sm md:text-base leading-relaxed text-ink/90 max-w-[48ch]">
+            <p className="text-sm md:text-base leading-relaxed text-ink-2 max-w-[48ch]">
               {item.overview || "No plot description available."}
             </p>
           </section>
@@ -491,7 +496,7 @@ function ProviderLinkItem({ provider }: { provider: WatchProvider }) {
         href={provider.link}
         target="_blank"
         rel="noopener noreferrer"
-        className="inline-flex items-center gap-2 rounded-control border border-rule bg-paper-2 px-3 py-1.5 font-body text-xs font-medium text-ink transition-colors hover:border-muted/50 hover:bg-paper-3 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px]"
+        className="inline-flex min-h-[36px] items-center gap-2 rounded-control border border-rule bg-paper-2 px-3 py-1.5 font-body text-xs font-medium text-ink transition-colors duration-short ease-out hover:border-muted/50 hover:bg-paper-3 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px]"
       >
         <ProviderBadge provider={provider} />
         <ExternalLink size={12} aria-hidden="true" className="text-muted" />
@@ -501,7 +506,7 @@ function ProviderLinkItem({ provider }: { provider: WatchProvider }) {
   }
 
   return (
-    <div className="inline-flex items-center gap-2 rounded-control border border-rule bg-paper-2 px-3 py-1.5 font-body text-xs font-medium text-ink">
+    <div className="inline-flex min-h-[36px] items-center gap-2 rounded-control border border-rule bg-paper-2 px-3 py-1.5 font-body text-xs font-medium text-ink">
       <ProviderBadge provider={provider} />
     </div>
   );

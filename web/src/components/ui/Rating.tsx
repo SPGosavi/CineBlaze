@@ -83,11 +83,7 @@ function SourceLogo({
   }
 
   // Fallback for other sources — keep text
-  return (
-    <Label size="xs" className="opacity-80">
-      {source}
-    </Label>
-  );
+  return <Label size="xs">{source}</Label>;
 }
 
 export const Rating: React.FC<RatingProps> = ({

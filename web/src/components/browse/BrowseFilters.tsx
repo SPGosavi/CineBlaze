@@ -70,7 +70,7 @@ export default function BrowseFilters({
     <section
       aria-label="Filters"
       aria-busy={pending}
-      className={`space-y-2 rounded-well border border-rule bg-paper-2 p-4 transition-opacity ${pending ? "opacity-70" : ""}`}
+      className={`space-y-3 rounded-well border border-rule bg-paper-2 p-4 transition-opacity duration-short ease-out ${pending ? "opacity-70" : ""}`}
     >
       <FilterGroup<MediaType>
         label="Type"
@@ -120,19 +120,19 @@ export default function BrowseFilters({
           <SlidersHorizontal size={15} aria-hidden="true" />
           Language & ratings
           {advancedCount > 0 && (
-            <span className="rounded-full bg-accent px-1.5 text-xs text-accent-ink">
+            <span className="min-w-5 rounded-badge bg-accent px-1.5 text-center text-xs leading-5 text-accent-ink tabular-nums">
               {advancedCount}
             </span>
           )}
         </summary>
 
-        <div className="mt-2 space-y-2">
-          <div className="flex items-center gap-3">
+        <div className="mt-2 space-y-3">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
             <Label
               as="span"
               id="browse-lang-label"
               size="xs"
-              className="w-24 shrink-0"
+              className="shrink-0 sm:w-24"
             >
               Language
             </Label>

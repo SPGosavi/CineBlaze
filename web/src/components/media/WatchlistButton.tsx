@@ -81,9 +81,10 @@ export default function WatchlistButton({
       type="button"
       onClick={handleClick}
       disabled={pending}
+      aria-busy={pending}
       aria-label={label}
       title={label}
-      className={`min-h-[32px] min-w-[32px] p-2 rounded-full border transition-colors transition-opacity transition-transform duration-short ease-out focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px] disabled:opacity-55 disabled:cursor-not-allowed ${
+      className={`inline-flex h-9 w-9 items-center justify-center rounded-full border transition duration-short ease-out focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px] disabled:opacity-55 disabled:cursor-not-allowed ${
         saved
           ? "bg-paper-2 text-success border-success/40 hover:bg-paper-3"
           : "bg-paper-2/90 text-ink border-rule hover:text-accent hover:border-muted/50 hover:bg-paper-3"

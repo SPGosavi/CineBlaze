@@ -54,8 +54,8 @@ function SlidingTitle({
 
   const hiddenClass = isOverflowing
     ? isRevealed
-      ? "hidden"
-      : "group-hover:hidden group-focus-within:hidden"
+      ? "motion-safe:hidden"
+      : "motion-safe:group-hover:hidden motion-safe:group-focus-within:hidden"
     : "";
 
   return (
@@ -72,7 +72,7 @@ function SlidingTitle({
       {href ? (
         <Link
           href={href}
-          className="block w-full focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-1 rounded transition-colors"
+          className="block w-full rounded-badge transition-colors duration-short ease-out focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-1"
         >
           <Component
             ref={(node: HTMLElement | null) => {
@@ -101,8 +101,8 @@ function SlidingTitle({
         <div
           className={`w-max ${
             isRevealed
-              ? "flex animate-marquee-title"
-              : "hidden group-hover:flex group-hover:animate-marquee-title group-focus-within:flex group-focus-within:animate-marquee-title"
+              ? "hidden motion-safe:flex motion-safe:animate-marquee-title"
+              : "hidden motion-safe:group-hover:flex motion-safe:group-hover:animate-marquee-title motion-safe:group-focus-within:flex motion-safe:group-focus-within:animate-marquee-title"
           }`}
           aria-hidden="true"
         >

@@ -80,11 +80,11 @@ function SlidingRatings({
         ref={(node: HTMLDivElement | null) => {
           contentRef.current = node;
         }}
-        className={`w-max flex items-center gap-1.5 whitespace-nowrap ${
+        className={`w-max flex items-center gap-3 whitespace-nowrap ${
           isOverflowing
             ? isRevealed
-              ? "invisible"
-              : "group-hover:invisible group-focus-within:invisible"
+              ? "motion-safe:invisible"
+              : "motion-safe:group-hover:invisible motion-safe:group-focus-within:invisible"
             : ""
         }`}
       >
@@ -96,15 +96,15 @@ function SlidingRatings({
         <div
           className={`absolute inset-0 w-max ${
             isRevealed
-              ? "flex animate-marquee-title"
-              : "hidden group-hover:flex group-hover:animate-marquee-title group-focus-within:flex group-focus-within:animate-marquee-title"
+              ? "hidden motion-safe:flex motion-safe:animate-marquee-title"
+              : "hidden motion-safe:group-hover:flex motion-safe:group-hover:animate-marquee-title motion-safe:group-focus-within:flex motion-safe:group-focus-within:animate-marquee-title"
           } select-none`}
           aria-hidden="true"
         >
-          <div className="flex shrink-0 items-center gap-1.5 pr-6">
+          <div className="flex shrink-0 items-center gap-3 pr-6">
             {children}
           </div>
-          <div className="flex shrink-0 items-center gap-1.5 pr-6">
+          <div className="flex shrink-0 items-center gap-3 pr-6">
             {children}
           </div>
         </div>

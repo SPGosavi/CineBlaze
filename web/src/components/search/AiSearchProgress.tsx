@@ -13,22 +13,18 @@ export default function AiSearchProgress() {
   return (
     <div role="status" className="space-y-2">
       <ol className="space-y-1.5 font-body text-xs text-muted">
-        {STAGES.map((stage, index) => (
+        {STAGES.map((stage) => (
           <li
             key={stage.label}
             style={{ animationDelay: stage.delay }}
-            className="flex items-center gap-2 animate-fade-in [animation-fill-mode:both] motion-reduce:animate-none"
+            className="animate-fade-in [animation-fill-mode:both] motion-reduce:animate-none"
           >
-            <span
-              aria-hidden="true"
-              className={`h-1.5 w-1.5 rounded-full ${index === STAGES.length - 1 ? "bg-accent animate-pulse motion-reduce:animate-none" : "bg-muted"}`}
-            />
             {stage.label}…
           </li>
         ))}
       </ol>
-      <p className="font-body text-xs text-muted/80">
-        Uncached searches usually take 15–30 seconds.
+      <p className="font-body text-xs text-muted">
+        Uncached searches usually take 15 to 30 seconds.
       </p>
     </div>
   );

@@ -9,7 +9,7 @@ export type ButtonShape = "pill" | "soft";
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   size?: ButtonSize;
-  /** "pill" is fully round; "soft" uses the gentler control/button radius. */
+  /** "soft" (default) uses the control/button radius; "pill" is fully round. */
   shape?: ButtonShape;
   isLoading?: boolean;
   isSuccess?: boolean;
@@ -21,7 +21,7 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 }
 
 const baseStyles =
-  "relative inline-flex items-center justify-center font-body font-medium transition-colors transition-opacity transition-transform duration-short ease-out select-none focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px] disabled:opacity-55 disabled:cursor-not-allowed disabled:pointer-events-none";
+  "relative inline-flex items-center justify-center font-body font-medium transition duration-short ease-out select-none focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px] disabled:opacity-55 disabled:cursor-not-allowed disabled:pointer-events-none";
 
 const sizeStyles: Record<ButtonSize, string> = {
   app: "min-h-[36px] min-w-[44px] px-3.5 py-1.5 text-sm",
@@ -47,7 +47,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
     {
       variant = "ember",
       size = "app",
-      shape = "pill",
+      shape = "soft",
       isLoading = false,
       isSuccess = false,
       isError = false,

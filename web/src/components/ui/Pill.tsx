@@ -6,7 +6,7 @@ export interface PillProps extends React.ButtonHTMLAttributes<HTMLButtonElement>
   onRemove?: () => void;
   removeLabel?: string;
   size?: "sm" | "md";
-  /** "pill" is fully round; "soft" uses the gentler control radius. */
+  /** "soft" (default) uses the control radius; "pill" is fully round. */
   shape?: "pill" | "soft";
   children: React.ReactNode;
 }
@@ -16,7 +16,7 @@ export const Pill: React.FC<PillProps> = ({
   onRemove,
   removeLabel = "Remove",
   size = "md",
-  shape = "pill",
+  shape = "soft",
   disabled = false,
   className = "",
   children,
@@ -42,7 +42,7 @@ export const Pill: React.FC<PillProps> = ({
         type="button"
         disabled={disabled}
         onClick={onClick}
-        className={`inline-flex items-center justify-center ${shapeClass} border font-body font-medium transition-colors transition-opacity transition-transform duration-short ease-out select-none focus-visible:outline-2 focus-visible:outline-offset-2 active:translate-y-[1px] disabled:opacity-55 disabled:cursor-not-allowed ${sizeClass} ${stateClass} ${disabledClass} ${className}`}
+        className={`inline-flex items-center justify-center ${shapeClass} border font-body font-medium transition duration-short ease-out select-none focus-visible:outline-2 focus-visible:outline-offset-2 active:translate-y-[1px] disabled:opacity-55 disabled:cursor-not-allowed ${sizeClass} ${stateClass} ${disabledClass} ${className}`}
         {...props}
       >
         {children}
@@ -52,13 +52,13 @@ export const Pill: React.FC<PillProps> = ({
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 ${shapeClass} border transition-colors transition-opacity transition-transform duration-short ease-out select-none ${sizeClass} ${stateClass} ${disabledClass} ${className}`}
+      className={`inline-flex items-center gap-1.5 ${shapeClass} border transition duration-short ease-out select-none ${sizeClass} ${stateClass} ${disabledClass} ${className}`}
     >
       <button
         type="button"
         disabled={disabled}
         onClick={onClick}
-        className="font-body font-medium text-inherit min-h-[32px] inline-flex items-center focus-visible:outline-2 focus-visible:outline-offset-2 rounded-full active:translate-y-[1px] disabled:opacity-55 disabled:cursor-not-allowed"
+        className="font-body font-medium text-inherit min-h-[32px] inline-flex items-center focus-visible:outline-2 focus-visible:outline-offset-2 rounded-control active:translate-y-[1px] disabled:opacity-55 disabled:cursor-not-allowed"
         {...props}
       >
         {children}
@@ -71,7 +71,7 @@ export const Pill: React.FC<PillProps> = ({
           onRemove();
         }}
         aria-label={removeLabel}
-        className="ml-0.5 min-h-[32px] min-w-[32px] inline-flex items-center justify-center rounded-full p-1 hover:bg-black/20 focus-visible:outline-2 focus-visible:outline-offset-1 text-inherit opacity-75 hover:opacity-100 active:translate-y-[1px] disabled:opacity-55 disabled:cursor-not-allowed"
+        className="ml-0.5 min-h-[32px] min-w-[32px] inline-flex items-center justify-center rounded-control p-1 hover:bg-paper/25 focus-visible:outline-2 focus-visible:outline-offset-1 text-inherit opacity-75 hover:opacity-100 active:translate-y-[1px] disabled:opacity-55 disabled:cursor-not-allowed"
       >
         <X className="w-3.5 h-3.5" aria-hidden="true" />
       </button>

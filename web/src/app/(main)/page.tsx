@@ -93,7 +93,7 @@ export default function DiscoverPage() {
   return (
     <div className="space-y-10 pb-20 md:pb-8">
       {/* Search Stage */}
-      <Well className="p-6 md:p-8">
+      <Well className="p-4 sm:p-6 md:p-8">
         <div className="mx-auto max-w-3xl space-y-6 text-center">
           <h1 className="mx-auto w-full text-center font-display text-2xl font-medium tracking-tight text-ink md:text-4xl text-balance">
             Find a film by plot, scene, or title.

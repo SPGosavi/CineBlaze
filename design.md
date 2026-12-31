@@ -30,9 +30,12 @@ The locked system. Every Hallmark run reads this first and pages share it. Chang
   --font-display: "Boska", serif;
   --font-body: "Geist", sans-serif;
   --font-outlier: "Geist Mono", monospace;
-  --radius-card: 28px;
+  --radius-card: 8px;
   --radius-well: 16px;
-  --radius-pill: 9999px;
+  --radius-pill: 999px;
+  --radius-badge: 6px;
+  --radius-control: 8px;
+  --radius-button: 12px;
   --rule-hair: 1px;
   --shadow-card: 0 50px 90px -30px oklch(8% 0.01 40 / 0.5);
 }
@@ -42,10 +45,14 @@ The spacing scale, the type scale, the easings and the durations live in `tokens
 
 ## Controls
 
-- Primary: ember fill (`--color-accent`) with `--color-accent-ink` text · pill radius (`9999px`) · min-h 36px (app) / 48px (page) with 44px hit target
+- Primary: ember fill (`--color-accent`) with `--color-accent-ink` text · `--radius-control` (8px) at app size, `--radius-button` (12px) at page size · min-h 36px (app) / 48px (page) with 44px hit target
 - Secondary: ghost with 1px inset `--color-rule` ring, cream text · same radius and height
 - Quiet: transparent, text `--color-ink-2` hovering to `--color-ink`
+- Chips, tabs, segmented controls, menus and fields: `--radius-control`; the 48px search and sign-in fields: `--radius-button`
+- Read-only tags on posters and meta rows (Film, In theatres): `--radius-badge` (6px)
+- Fully round is kept for circles only: avatars, icon-only buttons and the spinner
 - Field edge: minimum 3:1 contrast against surrounding surface (`--color-muted` edge or step-off fill)
+- Meta rows separate their parts with space or a hairline, never a middle dot or a slash
 
 ## Primitives Layer
 

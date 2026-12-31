@@ -33,14 +33,14 @@ export default function GenreChips({
 
   const sizeClass =
     size === "sm"
-      ? "min-h-[26px] px-2 py-0.5 text-[11px]"
-      : "min-h-[30px] px-3 py-1 text-xs";
-  const base = `inline-flex items-center rounded-full border border-rule bg-paper-2 font-body font-medium text-ink/90 ${sizeClass}`;
+      ? "min-h-[32px] px-3 py-1 text-xs"
+      : "min-h-[36px] px-3.5 py-1.5 text-sm";
+  const base = `inline-flex items-center rounded-control border border-rule bg-paper-2 font-body font-medium text-ink-2 ${sizeClass}`;
 
   return (
     <ul
       aria-label="Genres"
-      className={`flex flex-wrap items-center gap-1.5 ${className}`}
+      className={`flex flex-wrap items-center gap-2 ${className}`}
     >
       {visible.map((name) => {
         const slug = genreSlugFromName(name);
@@ -59,7 +59,7 @@ export default function GenreChips({
           <li key={name}>
             <Link
               href={href}
-              className={`${base} transition-colors duration-short hover:border-muted/50 hover:text-accent focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2`}
+              className={`${base} transition-colors duration-short ease-out hover:border-muted/50 hover:bg-paper-3 hover:text-ink focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px]`}
             >
               {name}
             </Link>

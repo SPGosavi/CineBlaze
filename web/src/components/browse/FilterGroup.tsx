@@ -23,8 +23,8 @@ export interface FilterGroupProps<T extends string | number> {
 /**
  * A labelled single-choice row of pills with radio-group semantics.
  *
- * Scrolls horizontally on narrow screens instead of wrapping, so a long
- * decade list does not push the results below the fold.
+ * The pills wrap so every option stays visible on narrow screens; the label
+ * sits above them on phones and beside them from `sm` up.
  */
 export default function FilterGroup<T extends string | number>({
   label,
@@ -36,8 +36,14 @@ export default function FilterGroup<T extends string | number>({
 }: FilterGroupProps<T>) {
   const current = value ?? null;
   return (
-    <div className={`flex min-w-0 items-center gap-3 ${className}`}>
-      <Label as="span" size="xs" className="w-24 shrink-0">
+    <div
+      className={`flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start sm:gap-3 ${className}`}
+    >
+      <Label
+        as="span"
+        size="xs"
+        className="inline-flex shrink-0 items-center sm:min-h-[32px] sm:w-24"
+      >
         {label}
       </Label>
       <div
@@ -45,7 +51,7 @@ export default function FilterGroup<T extends string | number>({
         aria-label={
           ariaLabel ?? (typeof label === "string" ? label : undefined)
         }
-        className="-mx-1 flex min-w-0 snap-x gap-1.5 overflow-x-auto px-1 py-1 [scrollbar-width:none]"
+        className="flex min-w-0 flex-wrap gap-2"
       >
         {options.map((option) => {
           const checked = option.value === current;
@@ -60,7 +66,7 @@ export default function FilterGroup<T extends string | number>({
               disabled={option.disabled}
               title={option.title}
               onClick={() => onChange(option.value)}
-              className="shrink-0 snap-start"
+              className="shrink-0"
             >
               {option.label}
             </Pill>

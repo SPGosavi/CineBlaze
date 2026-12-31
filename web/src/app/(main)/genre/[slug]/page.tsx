@@ -101,7 +101,9 @@ async function GenreResults({
           ) : null}
         </p>
         {filters.page > 1 && (
-          <p className="font-body text-xs text-muted">Page {filters.page}</p>
+          <p className="font-body text-xs text-muted tabular-nums">
+            Page {filters.page}
+          </p>
         )}
       </div>
 
@@ -206,14 +208,18 @@ export default async function GenrePage(props: PageProps<"/genre/[slug]">) {
             <li>
               <Link
                 href="/"
-                className="rounded hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+                className="rounded-badge hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
               >
                 Discover
               </Link>
             </li>
-            <li aria-hidden="true">/</li>
+            <li aria-hidden="true">
+              <ChevronRight size={14} aria-hidden="true" />
+            </li>
             <li>Genres</li>
-            <li aria-hidden="true">/</li>
+            <li aria-hidden="true">
+              <ChevronRight size={14} aria-hidden="true" />
+            </li>
             <li aria-current="page" className="text-ink-2">
               {genre.label}
             </li>
@@ -260,7 +266,7 @@ export default async function GenrePage(props: PageProps<"/genre/[slug]">) {
                       ? `/genre/${g.slug}?type=tv`
                       : `/genre/${g.slug}`
                   }
-                  className="inline-flex min-h-[36px] items-center rounded-control border border-rule bg-paper-2 px-3.5 py-1.5 font-body text-sm font-medium text-ink transition-colors hover:border-muted/50 hover:bg-paper-3 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2"
+                  className="inline-flex min-h-[36px] items-center rounded-control border border-rule bg-paper-2 px-3.5 py-1.5 font-body text-sm font-medium text-ink transition-colors duration-short ease-out hover:border-muted/50 hover:bg-paper-3 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px]"
                 >
                   {g.label}
                 </Link>

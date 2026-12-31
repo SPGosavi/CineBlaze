@@ -190,7 +190,7 @@ export default function Select({
                 onMouseEnter={() => setActive(index)}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => choose(index)}
-                className={`flex cursor-pointer items-center justify-between gap-3 rounded-[6px] px-2.5 py-1.5 font-body text-sm ${
+                className={`flex cursor-pointer items-center justify-between gap-3 rounded-badge px-2.5 py-1.5 font-body text-sm ${
                   isActive ? "bg-paper-3 text-ink" : "text-ink-2"
                 } ${isSelected ? "font-medium text-ink" : ""}`}
               >

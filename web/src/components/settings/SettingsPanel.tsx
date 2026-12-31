@@ -39,7 +39,11 @@ export default function SettingsPanel() {
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-4">
               <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border border-rule bg-paper-3 text-xl font-medium text-ink">
-                {user.isAnonymous ? <UserIcon size={26} /> : initial}
+                {user.isAnonymous ? (
+                  <UserIcon size={26} aria-hidden="true" />
+                ) : (
+                  initial
+                )}
               </div>
               <div className="overflow-hidden">
                 <p className="truncate text-base font-medium text-ink">
@@ -51,7 +55,7 @@ export default function SettingsPanel() {
                   {user.email ?? "Signed in anonymously"}
                 </p>
                 <div className="mt-1">
-                  <span className="inline-flex items-center rounded-full border border-rule bg-paper-3 px-2.5 py-0.5 font-mono text-xs text-muted">
+                  <span className="inline-flex items-center rounded-badge border border-rule bg-paper-3 px-2 py-0.5 font-body text-xs text-muted">
                     {user.isAnonymous ? "Guest Session" : "Email Account"}
                   </span>
                 </div>
@@ -101,7 +105,7 @@ export default function SettingsPanel() {
             Content rating, default streaming regions, and theme customization
             are coming soon.
           </p>
-          <p className="text-xs text-muted/70 italic">
+          <p className="text-xs text-muted">
             Nothing was saved; this is not connected yet.
           </p>
         </div>

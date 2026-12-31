@@ -9,12 +9,15 @@ import MobileAccountButton from "./MobileAccountButton";
  */
 export default function AppShell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-paper font-body text-ink md:flex-row">
+    <div className="flex h-dvh flex-col overflow-hidden bg-paper font-body text-ink md:flex-row">
+      <a href="#main" className="skip-link">
+        Skip to content
+      </a>
       {/* Mobile top bar */}
       <header className="sticky top-0 z-20 flex items-center justify-between border-b border-rule bg-paper-2 p-4 md:hidden">
         <Link
           href="/"
-          className="flex items-center gap-2.5 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 rounded-lg"
+          className="flex items-center gap-2.5 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 rounded-control"
         >
           <Image
             src="/logo.svg"
@@ -35,7 +38,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       <aside className="hidden w-64 flex-shrink-0 flex-col border-r border-rule bg-paper-2 md:flex">
         <Link
           href="/"
-          className="flex items-center gap-3 p-6 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 rounded-xl"
+          className="flex items-center gap-3 p-6 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-[-4px] rounded-well"
         >
           <Image
             src="/logo.svg"
@@ -60,13 +63,17 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       {/* Main content pane */}
-      <main className="scrollbar-thin relative flex-1 overflow-y-auto bg-paper flex flex-col justify-between">
+      <main
+        id="main"
+        tabIndex={-1}
+        className="scrollbar-thin relative flex-1 overflow-y-auto bg-paper flex flex-col justify-between focus:outline-none"
+      >
         <div className="mx-auto w-full max-w-7xl p-4 md:p-8 flex-1">
           {children}
         </div>
 
         {/* Footer attribution (TMDB + JustWatch terms compliance) */}
-        <footer className="border-t border-rule py-6 px-4 md:px-8 text-center text-xs text-muted font-body">
+        <footer className="border-t border-rule px-4 pt-6 pb-24 md:px-8 md:pb-6 text-center text-xs text-muted font-body">
           <p className="max-w-prose mx-auto">
             Film data via TMDB. Streaming availability provided by JustWatch.
             This product uses the TMDB API but is not endorsed or certified by

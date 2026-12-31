@@ -1,4 +1,3 @@
-import SlidingTitle from "@/components/ui/SlidingTitle";
 import SlidingRatings from "@/components/ui/SlidingRatings";
 import Link from "next/link";
 import type { SanitizedMedia } from "@cineblaze/shared";
@@ -54,18 +53,22 @@ export default function PosterTile({
             className="transition-opacity duration-short group-hover:opacity-90"
           />
         </Link>
-        {inTheatres && <TheatreBadge className="absolute top-2 left-2 z-10" />}
+        {inTheatres && (
+          <TheatreBadge className="absolute bottom-2 left-2 z-10" />
+        )}
         <div className="absolute top-2 right-2 z-20">
           <WatchlistButton item={item} />
         </div>
       </Frame>
 
       <div className="space-y-1">
-        <SlidingTitle
-          text={item.title}
+        <Link
           href={`/${item.media_type}/${item.id}`}
-          className="font-body font-medium text-sm text-ink hover:text-accent transition-colors"
-        />
+          title={item.title}
+          className="line-clamp-2 rounded-badge font-body text-sm leading-snug font-medium text-ink transition-colors duration-short ease-out hover:text-accent focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2"
+        >
+          {item.title}
+        </Link>
 
         {year && (
           <div className="text-xs font-body text-muted">
@@ -77,14 +80,6 @@ export default function PosterTile({
           <SlidingRatings className="text-xs font-body">
             {imdbNum != null && (
               <Rating score={imdbNum} maxScore={10} source="IMDb" size="sm" />
-            )}
-            {imdbNum != null && rtNum != null && (
-              <span
-                className="text-muted/40 text-[10px] select-none"
-                aria-hidden="true"
-              >
-                ·
-              </span>
             )}
             {rtNum != null && (
               <Rating score={rtNum} maxScore={100} source="RT" size="sm" />

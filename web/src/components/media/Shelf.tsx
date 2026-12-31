@@ -32,15 +32,17 @@ export default function Shelf({
     <section className="space-y-4">
       {/* Label head on a 1px rule */}
       <div className="flex items-center gap-3 border-b border-rule pb-2">
-        <h2 className="font-display font-medium text-lg text-ink">{title}</h2>
-        <Label size="xs" className="ml-auto">
+        <h2 className="min-w-0 font-display font-medium text-lg text-ink">
+          {title}
+        </h2>
+        <Label size="xs" className="ml-auto shrink-0 tabular-nums">
           {items.length} titles
         </Label>
         {action}
         {href && (
           <Link
             href={href}
-            className="inline-flex min-h-[32px] items-center gap-0.5 rounded-full px-2 font-body text-xs font-medium text-ink-2 transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2"
+            className="inline-flex min-h-[32px] shrink-0 items-center gap-0.5 rounded-control px-2 font-body text-xs font-medium text-ink-2 transition-colors duration-short ease-out hover:bg-paper-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px]"
           >
             See all
             <span className="sr-only"> {title.toLowerCase()}</span>

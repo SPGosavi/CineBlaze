@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, Loader2 } from "lucide-react";
 import type { SanitizedMedia } from "@cineblaze/shared";
 
 export interface StremioButtonProps {
@@ -182,7 +182,8 @@ export default function StremioButton({
       onClick={handleClick}
       target="_blank"
       rel="noopener noreferrer"
-      className={`inline-flex items-center gap-2 rounded-control border border-rule bg-paper-2 px-3 py-1.5 font-body text-xs font-medium text-ink transition-colors hover:border-[#685CEE]/60 hover:text-[#9B8CFF] hover:bg-paper-3 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px] ${className}`}
+      aria-busy={opening}
+      className={`inline-flex min-h-[36px] items-center gap-2 rounded-control border border-rule bg-paper-2 px-3 py-1.5 font-body text-xs font-medium text-ink transition-colors duration-short ease-out hover:border-muted/50 hover:bg-paper-3 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px] ${className}`}
     >
       <img
         src="/icons/stremio.svg"
@@ -193,7 +194,15 @@ export default function StremioButton({
         draggable={false}
       />
       <span>Stremio</span>
-      <ExternalLink size={12} aria-hidden="true" className="text-muted" />
+      {opening ? (
+        <Loader2
+          size={12}
+          aria-hidden="true"
+          className="text-muted motion-safe:animate-spin"
+        />
+      ) : (
+        <ExternalLink size={12} aria-hidden="true" className="text-muted" />
+      )}
       <span className="sr-only">
         (opens {item.title} in Stremio application or web client)
       </span>

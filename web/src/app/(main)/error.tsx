@@ -47,7 +47,7 @@ export default function Error({
         </Button>
       </div>
       {error.digest && (
-        <p className="font-mono text-xs text-muted">
+        <p className="font-outlier text-xs text-muted">
           Reference: {error.digest}
         </p>
       )}

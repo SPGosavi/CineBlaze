@@ -47,7 +47,7 @@ export default function MoodChips() {
               pathname: "/search",
               query: { mode: "recommend", q: chip.query },
             }}
-            className="rounded-full border border-rule bg-paper-2 px-3 py-1 font-body text-xs font-medium text-ink transition-colors hover:border-muted/50 hover:bg-paper-3 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px]"
+            className="inline-flex min-h-[32px] items-center rounded-control border border-rule bg-paper-2 px-3 py-1 font-body text-xs font-medium text-ink transition-colors duration-short ease-out hover:border-muted/50 hover:bg-paper-3 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px]"
           >
             {chip.label}
           </Link>

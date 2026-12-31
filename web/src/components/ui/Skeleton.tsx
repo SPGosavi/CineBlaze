@@ -6,7 +6,8 @@ export function Skeleton({
 }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={`animate-pulse rounded bg-paper-3/60 ${className}`}
+      aria-hidden="true"
+      className={`motion-safe:animate-pulse rounded bg-paper-3/60 ${className}`}
       {...props}
     />
   );
@@ -17,13 +18,13 @@ export function TrendingRowSkeleton() {
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2 px-1">
-        <div className="h-5 w-40 bg-paper-3/60 rounded animate-pulse" />
+        <div className="h-5 w-40 bg-paper-3/60 rounded motion-safe:animate-pulse" />
       </div>
       <div className="flex gap-4 overflow-hidden px-1">
         {Array.from({ length: 8 }).map((_, index) => (
           <div
             key={index}
-            className="min-w-[140px] md:min-w-[160px] h-[240px] bg-paper-2 border border-rule rounded-[min(2vw,28px)] animate-pulse"
+            className="min-w-[140px] md:min-w-[160px] h-[240px] bg-paper-2 border border-rule rounded-[min(2vw,28px)] motion-safe:animate-pulse"
           />
         ))}
       </div>
@@ -38,7 +39,7 @@ export function MediaGridSkeleton({ count = 10 }: { count?: number }) {
       {Array.from({ length: count }).map((_, index) => (
         <div
           key={index}
-          className="rounded-[min(2vw,28px)] bg-paper-2 border border-rule animate-pulse aspect-2/3"
+          className="rounded-[min(2vw,28px)] bg-paper-2 border border-rule motion-safe:animate-pulse aspect-2/3"
         />
       ))}
     </div>
