@@ -19,10 +19,21 @@ import {
   postUserEvent,
 } from "../controllers/personalizationController.js";
 import { rateLimit } from "../middleware/rateLimit.js";
+import {
+  getGenreBrowse,
+  getPersonById,
+  getPersonLookup,
+} from "../controllers/browseController.js";
 import { requireUser } from "../middleware/auth.js";
 import {
   validateBody,
   validateParams,
+  validateQuery,
+  browseQuerySchema,
+  genreSlugParamsSchema,
+  personLookupQuerySchema,
+  personParamsSchema,
+  personQuerySchema,
   findMoviesSchema,
   directSearchSchema,
   getSimilarSchema,
@@ -70,6 +81,29 @@ router.get(
   tmdbLimiter,
   validateParams(trendingPlatformParamsSchema),
   getTrendingPlatform
+);
+
+// ─── Browse & People ────────────────────────────────────────────────────────
+router.get(
+  "/browse/genre/:slug",
+  tmdbLimiter,
+  validateParams(genreSlugParamsSchema),
+  validateQuery(browseQuerySchema),
+  getGenreBrowse
+);
+// `lookup` must be declared before `:id` or Express would treat it as an id.
+router.get(
+  "/person/lookup",
+  tmdbLimiter,
+  validateQuery(personLookupQuerySchema),
+  getPersonLookup
+);
+router.get(
+  "/person/:id",
+  tmdbLimiter,
+  validateParams(personParamsSchema),
+  validateQuery(personQuerySchema),
+  getPersonById
 );
 
 // ─── Media ──────────────────────────────────────────────────────────────────

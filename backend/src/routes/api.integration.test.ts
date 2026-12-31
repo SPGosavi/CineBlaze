@@ -99,6 +99,7 @@ vi.mock("../services/tmdbService.js", () => ({
   })),
   fetchRecommendPool: vi.fn(async () => []),
   enrichWithDeepData: vi.fn(async (items: unknown[]) => items),
+  titleSimilarity: vi.fn(() => 1),
   fetchWatchProviders: vi.fn(async () => ({})),
 }));
 
@@ -251,6 +252,51 @@ describe("API Integration Tests (6B.4)", () => {
       expect(res.body).toHaveProperty("id", 550);
       expect(res.body).toHaveProperty("media_type", "movie");
       expect(res.body).toHaveProperty("title", "Inception");
+    });
+  });
+
+  describe("GET /api/browse/genre/:slug", () => {
+    it("404s for an unknown genre", async () => {
+      const res = await withAuth(
+        request(app).get("/api/browse/genre/telenovela")
+      );
+      expect(res.status).toBe(404);
+    });
+
+    it("400s for invalid filters", async () => {
+      const res = await withAuth(
+        request(app).get("/api/browse/genre/action?decade=1880s")
+      );
+      expect(res.status).toBe(400);
+    });
+
+    it("returns a browse page with coerced filters", async () => {
+      const res = await withAuth(
+        request(app).get(
+          "/api/browse/genre/science-fiction?type=movie&sort=top_rated&tmdb=7&page=2"
+        )
+      );
+      expect(res.status).toBe(200);
+      expect(res.body.genre.slug).toBe("science-fiction");
+      expect(res.body.filters).toMatchObject({
+        type: "movie",
+        sort: "top_rated",
+        minTmdb: 7,
+        page: 2,
+      });
+      expect(Array.isArray(res.body.results)).toBe(true);
+    });
+  });
+
+  describe("GET /api/person", () => {
+    it("rejects a lookup without a name", async () => {
+      const res = await withAuth(request(app).get("/api/person/lookup"));
+      expect(res.status).toBe(400);
+    });
+
+    it("rejects a non-numeric id", async () => {
+      const res = await withAuth(request(app).get("/api/person/abc"));
+      expect(res.status).toBe(400);
     });
   });
 
