@@ -298,7 +298,9 @@ interface PersonSearchResult {
  * Resolves a display name to a TMDB person id.
  *
  * Used for cards that predate stored person ids and for TV creator strings.
- * Prefers a result in the requested department, then popularity.
+ * Prefers a result in the requested department, then popularity. Returns
+ * null when nobody matches; throws when TMDB itself fails, so callers can
+ * tell an outage from a missing person.
  */
 export async function lookupPersonId(
   name: string,
@@ -333,6 +335,6 @@ export async function lookupPersonId(
     return id;
   } catch (error) {
     log.warn({ name, err: (error as Error).message }, "Person lookup failed");
-    return null;
+    throw error;
   }
 }

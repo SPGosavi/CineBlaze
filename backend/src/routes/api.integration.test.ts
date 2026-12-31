@@ -317,6 +317,15 @@ describe("API Integration Tests (6B.4)", () => {
       const res = await withAuth(request(app).get("/api/person/abc"));
       expect(res.status).toBe(400);
     });
+
+    it("answers 502, not an empty match, when TMDB is down", async () => {
+      const { fetchTmdb } = await import("../services/tmdbService.js");
+      vi.mocked(fetchTmdb).mockRejectedValueOnce(new Error("TMDB Error: 401"));
+      const res = await withAuth(
+        request(app).get("/api/person/lookup?name=Christopher%20Nolan")
+      );
+      expect(res.status).toBe(502);
+    });
   });
 
   describe("GET /api/suggest", () => {

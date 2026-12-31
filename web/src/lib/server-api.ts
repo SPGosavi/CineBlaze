@@ -59,7 +59,12 @@ const authHeaders = (): Record<string, string> =>
 export type FetchResult<T> =
   | { status: "ok"; data: T }
   | { status: "empty" }
-  | { status: "failed"; reason: string };
+  | {
+      status: "failed";
+      reason: string;
+      /** Upstream HTTP status, when the backend answered at all. */
+      httpStatus?: number;
+    };
 
 interface RequestOptions {
   /** Seconds before the cached response is considered stale. */
@@ -111,6 +116,7 @@ async function request<T>(
       return {
         status: "failed",
         reason: `Upstream responded ${response.status}`,
+        httpStatus: response.status,
       };
     }
 
@@ -188,7 +194,7 @@ export async function browseGenre(
       tags: ["browse", `browse:${slug}`],
     }
   );
-  if (result.status === "failed" && result.reason.includes("404")) {
+  if (result.status === "failed" && result.httpStatus === 404) {
     return { status: "empty" };
   }
   return result;
@@ -206,7 +212,7 @@ export async function getPerson(
       tags: [`person:${id}`],
     }
   );
-  if (result.status === "failed" && result.reason.includes("404")) {
+  if (result.status === "failed" && result.httpStatus === 404) {
     return { status: "empty" };
   }
   return result;
@@ -215,14 +221,20 @@ export async function getPerson(
 export async function lookupPerson(
   name: string,
   role?: PersonRole
-): Promise<number | null> {
+): Promise<FetchResult<number>> {
   const params = new URLSearchParams({ name });
   if (role) params.set("role", role);
   const result = await get<PersonLookupResponse>(
     `/api/person/lookup?${params.toString()}`,
     { revalidate: DETAIL_REVALIDATE_SECONDS }
   );
-  return result.status === "ok" ? result.data.id : null;
+  if (result.status === "failed" && result.httpStatus === 404) {
+    return { status: "empty" };
+  }
+  if (result.status !== "ok") return result;
+  return result.data.id
+    ? { status: "ok", data: result.data.id }
+    : { status: "empty" };
 }
 
 // ─── Detail (SSR, long revalidate) ──────────────────────────────────────────
@@ -241,7 +253,7 @@ export async function getMediaDetails(
   // The endpoint answers 404 for an unknown id, which `request` reports as a
   // failure. Separate it out so the page renders notFound() rather than an
   // error boundary.
-  if (result.status === "failed" && result.reason.includes("404")) {
+  if (result.status === "failed" && result.httpStatus === 404) {
     return { status: "empty" };
   }
 

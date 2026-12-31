@@ -21,6 +21,7 @@ import FilmographyGrid, {
   type FilmographyItem,
 } from "@/components/person/FilmographyGrid";
 import { MediaGridSkeleton } from "@/components/ui/Skeleton";
+import { FailedToLoad } from "@/components/ui/StatePanels";
 
 const ROLE_LABELS: Record<PersonRole, string> = {
   directing: "Directed",
@@ -34,22 +35,34 @@ function parseId(raw: string): number | null {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
-async function load(props: PageProps<"/person/[id]">) {
+type LoadResult =
+  | { status: "ok"; data: PersonResponse }
+  | { status: "missing" }
+  | { status: "failed"; reason: string };
+
+async function load(props: PageProps<"/person/[id]">): Promise<LoadResult> {
   const { id: rawId } = await props.params;
   const { role } = await props.searchParams;
   const id = parseId(rawId);
-  if (!id) return null;
+  if (!id) return { status: "missing" };
   const result = await getPerson(id, isPersonRole(role) ? role : undefined);
-  return result.status === "ok" ? result.data : null;
+  if (result.status === "ok") return result;
+  // getPerson maps the API's 404 to "empty"; any other failure is an outage
+  // and must not masquerade as a missing page.
+  if (result.status === "empty") return { status: "missing" };
+  return { status: "failed", reason: result.reason };
 }
 
 export async function generateMetadata(
   props: PageProps<"/person/[id]">
 ): Promise<Metadata> {
-  const data = await load(props);
-  if (!data) return { title: "Not found" };
+  const result = await load(props);
+  if (result.status === "missing") return { title: "Not found" };
+  if (result.status === "failed") {
+    return { title: "Person", robots: { index: false, follow: true } };
+  }
 
-  const { person } = data;
+  const { person } = result.data;
   const description =
     person.biography.slice(0, 160) ||
     `Filmography, ratings and where to watch titles by ${person.name}.`;
@@ -118,8 +131,25 @@ function PersonStructuredData({ data }: { data: PersonResponse }) {
 }
 
 export default async function PersonPage(props: PageProps<"/person/[id]">) {
-  const data = await load(props);
-  if (!data) notFound();
+  const result = await load(props);
+  if (result.status === "missing") notFound();
+  if (result.status === "failed") {
+    return (
+      <div className="space-y-6 pb-20 md:pb-10">
+        <h1 className="font-display text-2xl font-medium tracking-tight text-ink">
+          Person
+        </h1>
+        <FailedToLoad what="this person" reason={result.reason} />
+        <Link
+          href="/"
+          className="inline-flex rounded font-body text-sm text-ink-2 underline-offset-2 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+        >
+          Back to Discover
+        </Link>
+      </div>
+    );
+  }
+  const data = result.data;
 
   const { person, role, availableRoles, stats } = data;
   const born = formatDate(person.birthday);

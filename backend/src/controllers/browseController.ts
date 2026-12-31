@@ -104,6 +104,10 @@ export const getPersonLookup = async (
     name: string;
     role?: PersonRole;
   };
-  const id = await lookupPersonId(name, role);
-  res.json({ id } satisfies PersonLookupResponse);
+  try {
+    const id = await lookupPersonId(name, role);
+    res.json({ id } satisfies PersonLookupResponse);
+  } catch {
+    res.status(502).json({ error: "Could not look up this person right now" });
+  }
 };
