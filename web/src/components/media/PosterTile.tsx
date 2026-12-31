@@ -1,3 +1,4 @@
+import SlidingTitle from "@/components/ui/SlidingTitle";
 import SlidingRatings from "@/components/ui/SlidingRatings";
 import Link from "next/link";
 import type { SanitizedMedia } from "@cineblaze/shared";
@@ -62,13 +63,11 @@ export default function PosterTile({
       </Frame>
 
       <div className="space-y-1">
-        <Link
+        <SlidingTitle
+          text={item.title}
           href={`/${item.media_type}/${item.id}`}
-          title={item.title}
-          className="line-clamp-2 rounded-badge font-body text-sm leading-snug font-medium text-ink transition-colors duration-short ease-out hover:text-accent focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2"
-        >
-          {item.title}
-        </Link>
+          className="font-body font-medium text-sm text-ink hover:text-accent transition-colors duration-short ease-out"
+        />
 
         {year && (
           <div className="text-xs font-body text-muted">

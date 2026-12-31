@@ -21,6 +21,46 @@ export interface WatchlistCardProps {
 }
 
 /**
+ * Builds a detached copy of the card's poster to use as the drag image.
+ *
+ * Handing the live card to `setDragImage` makes Chrome snapshot a screen
+ * region instead of just the card (its hover transform, scrim and sliding
+ * title are composited layers), so neighbouring posters bleed into the ghost.
+ * The caller removes the returned element once dragstart has run.
+ */
+function createDragGhost(card: HTMLElement): HTMLElement | null {
+  const poster = card.querySelector("img");
+  if (!poster) return null;
+  const { width, height } = card.getBoundingClientRect();
+
+  const ghost = document.createElement("div");
+  Object.assign(ghost.style, {
+    position: "fixed",
+    top: "-10000px",
+    left: "-10000px",
+    width: `${width}px`,
+    height: `${height}px`,
+    overflow: "hidden",
+    borderRadius: "var(--radius-card)",
+    background: "var(--color-paper-2)",
+    pointerEvents: "none",
+  });
+
+  const image = document.createElement("img");
+  image.src = poster.currentSrc || poster.src;
+  image.alt = "";
+  Object.assign(image.style, {
+    width: "100%",
+    height: "100%",
+    objectFit: "cover",
+    display: "block",
+  });
+  ghost.appendChild(image);
+  document.body.appendChild(ghost);
+  return ghost;
+}
+
+/**
  * Draggable watchlist entry supporting HTML5 DnD and touch DnD.
  * Follows Hallmark single-containment and focus guidelines.
  */
@@ -148,12 +188,15 @@ function WatchlistCard({
       onDragStart={(event) => {
         event.dataTransfer.setData("text/plain", String(item.id));
         event.dataTransfer.effectAllowed = "move";
-        if (cardRef.current && event.dataTransfer.setDragImage) {
-          event.dataTransfer.setDragImage(
-            cardRef.current,
-            event.nativeEvent.offsetX || 40,
-            event.nativeEvent.offsetY || 60
-          );
+        const card = cardRef.current;
+        if (card && event.dataTransfer.setDragImage) {
+          const rect = card.getBoundingClientRect();
+          const offsetX = event.clientX - rect.left || 40;
+          const offsetY = event.clientY - rect.top || 60;
+          const ghost = createDragGhost(card);
+          event.dataTransfer.setDragImage(ghost ?? card, offsetX, offsetY);
+          // The browser snapshots the drag image synchronously.
+          if (ghost) setTimeout(() => ghost.remove(), 0);
         }
         requestAnimationFrame(() => {
           setIsDragging(true);

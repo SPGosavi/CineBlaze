@@ -1,5 +1,6 @@
 "use client";
 
+import SlidingTitle from "@/components/ui/SlidingTitle";
 import Link from "next/link";
 import type { SanitizedMedia } from "@cineblaze/shared";
 import { Sparkles } from "lucide-react";
@@ -50,6 +51,8 @@ export default function MediaCard({
     ? parseFloat(item.rotten_tomatoes.replace("%", ""))
     : null;
 
+  const titleLinkContent = <SlidingTitle text={item.title} />;
+
   const showDirector =
     !hideDirector && Boolean(item.director) && item.director !== "Unknown";
 
@@ -99,10 +102,7 @@ export default function MediaCard({
       <div className="flex flex-1 flex-col justify-between gap-2 p-3">
         <div className="space-y-2">
           {/* Title in Boska */}
-          <h3
-            title={item.title}
-            className="line-clamp-2 font-body text-base leading-snug font-medium text-ink transition-colors duration-short ease-out group-hover:text-accent"
-          >
+          <h3 className="font-body text-base font-medium text-ink transition-colors duration-short ease-out group-hover:text-accent">
             {searchQuery ? (
               <TrackedResultLink
                 href={`/${item.media_type}/${item.id}`}
@@ -110,14 +110,14 @@ export default function MediaCard({
                 selectedResultId={item.id}
                 className="rounded-badge focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2"
               >
-                {item.title}
+                {titleLinkContent}
               </TrackedResultLink>
             ) : (
               <Link
                 href={`/${item.media_type}/${item.id}`}
                 className="rounded-badge focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2"
               >
-                {item.title}
+                {titleLinkContent}
               </Link>
             )}
           </h3>
