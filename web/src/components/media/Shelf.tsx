@@ -13,6 +13,8 @@ export interface ShelfProps {
   density?: "spacious" | "compact";
   /** Optional "See all" destination. */
   href?: string;
+  /** Extra control in the header, e.g. a "Clear" button. */
+  action?: React.ReactNode;
 }
 
 /**
@@ -24,6 +26,7 @@ export default function Shelf({
   priority = false,
   density = "compact",
   href,
+  action,
 }: ShelfProps) {
   return (
     <section className="space-y-4">
@@ -33,6 +36,7 @@ export default function Shelf({
         <Label size="xs" className="ml-auto">
           {items.length} titles
         </Label>
+        {action}
         {href && (
           <Link
             href={href}

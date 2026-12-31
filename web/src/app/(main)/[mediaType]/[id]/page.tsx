@@ -39,6 +39,7 @@ import Link from "next/link";
 import { genreSlugFromName } from "@cineblaze/shared";
 import GenreChips from "@/components/media/GenreChips";
 import PersonLinks from "@/components/media/PersonLinks";
+import { TrackRecentlyViewed } from "@/components/media/RecentlyViewed";
 import Poster from "@/components/ui/Poster";
 import Frame from "@/components/ui/Frame";
 import Rating from "@/components/ui/Rating";
@@ -260,6 +261,7 @@ export default async function MediaDetailPage(
         </div>
       )}
       <StructuredData item={item} />
+      <TrackRecentlyViewed item={item} />
 
       {/* Editorial Top Presentation: Poster in Frame beside Header */}
       <div className="grid gap-8 md:grid-cols-[minmax(0,280px)_1fr] items-start">

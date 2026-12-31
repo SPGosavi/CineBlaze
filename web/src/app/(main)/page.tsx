@@ -7,6 +7,8 @@ import SearchBar from "@/components/search/SearchBar";
 import MoodChips from "@/components/search/MoodChips";
 import ForYouShelf from "@/components/personalization/ForYouShelf";
 import Shelf from "@/components/media/Shelf";
+import RecentlyViewedShelf from "@/components/media/RecentlyViewed";
+import GenreBrowseRow from "@/components/browse/GenreBrowseRow";
 import { TrendingRowSkeleton } from "@/components/ui/Skeleton";
 import { FailedToLoad } from "@/components/ui/StatePanels";
 import Well from "@/components/ui/Well";
@@ -106,6 +108,7 @@ export default function DiscoverPage() {
       {/* Shelves */}
       <div className="space-y-12">
         <ForYouShelf />
+        <RecentlyViewedShelf />
         {SHELVES.map(({ key, title, density, href }, index) => (
           <Suspense key={key} fallback={<TrendingRowSkeleton />}>
             <TrendingShelf
@@ -117,6 +120,7 @@ export default function DiscoverPage() {
             />
           </Suspense>
         ))}
+        <GenreBrowseRow />
       </div>
     </div>
   );
