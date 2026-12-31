@@ -1,5 +1,6 @@
 import type {
   MediaType,
+  PersonRef,
   SanitizedMedia,
   WatchProvider,
   WatchlistStatus,
@@ -41,6 +42,19 @@ const asProviders = (value: unknown): WatchProvider[] =>
 
 const asStatus = (value: unknown): WatchlistStatus =>
   value === "watching" || value === "watched" ? value : "want";
+
+const asPeople = (value: unknown): PersonRef[] =>
+  Array.isArray(value)
+    ? value.flatMap((entry) => {
+        if (typeof entry !== "object" || entry === null) return [];
+        const candidate = entry as Record<string, unknown>;
+        return typeof candidate.id === "number" &&
+          typeof candidate.name === "string" &&
+          candidate.name
+          ? [{ id: candidate.id, name: candidate.name }]
+          : [];
+      })
+    : [];
 
 const asMediaType = (value: unknown): MediaType =>
   isMediaType(value) ? value : "movie";
@@ -89,6 +103,7 @@ export function sanitizeMedia(input: unknown): SanitizedMedia | null {
     cast: asStringArray(item.cast),
     providers: asProviders(item.providers),
     director: asString(item.director) || "Unknown",
+    directors: asPeople(item.directors),
     original_language: asString(item.original_language),
     imdb_rating: asString(item.imdb_rating) || null,
     rotten_tomatoes: asString(item.rotten_tomatoes) || null,
@@ -98,6 +113,20 @@ export function sanitizeMedia(input: unknown): SanitizedMedia | null {
     trailer_key: asString(item.trailer_key) || null,
     runtime: asNumber(item.runtime),
     number_of_seasons: asNumber(item.number_of_seasons),
+    vote_count: typeof item.vote_count === "number" ? item.vote_count : 0,
+    backdrop_path:
+      typeof item.backdrop_path === "string" && item.backdrop_path
+        ? item.backdrop_path
+        : null,
+    ...(typeof item.in_theaters === "boolean"
+      ? { in_theaters: item.in_theaters }
+      : {}),
+    ...(typeof item.match_reason === "string" && item.match_reason
+      ? { match_reason: item.match_reason }
+      : {}),
+    ...(item.match_kind === "exact" || item.match_kind === "related"
+      ? { match_kind: item.match_kind }
+      : {}),
   };
 }
 
@@ -154,10 +183,14 @@ const THEATRICAL_WINDOW_DAYS = 45;
  * Movies only — a TV series has no theatrical run.
  */
 export function isInTheatres(
-  item: Pick<SanitizedMedia, "media_type" | "release_date" | "providers">,
+  item: Pick<SanitizedMedia, "media_type" | "release_date" | "providers"> & {
+    in_theaters?: boolean;
+  },
   now: number = Date.now()
 ): boolean {
   if (item.media_type !== "movie") return false;
+  // TMDB's now-playing list, when the API supplied it, beats the heuristic.
+  if (typeof item.in_theaters === "boolean") return item.in_theaters;
   // If subscription streaming is already available, it is not in theatres
   const hasStreaming = item.providers.some(
     (p) => p.type === "flatrate" || !p.type

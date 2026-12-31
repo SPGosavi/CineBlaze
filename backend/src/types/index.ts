@@ -80,6 +80,8 @@ export interface TmdbRawResult {
   popularity?: number;
   original_language?: string;
   known_for?: TmdbRawResult[];
+  vote_count?: number;
+  backdrop_path?: string | null;
 }
 
 /** Raw TMDB paginated response */
@@ -106,16 +108,18 @@ export interface TmdbDetailResponse {
   release_date?: string;
   first_air_date?: string;
   vote_average?: number;
+  vote_count?: number;
+  backdrop_path?: string | null;
   original_language?: string;
   genres?: { id: number; name: string }[];
   belongs_to_collection?: {
     id: number;
     name?: string;
   } | null;
-  created_by?: { name: string }[];
+  created_by?: { id: number; name: string }[];
   credits?: {
-    cast?: { name: string; order?: number }[];
-    crew?: { name: string; job: string }[];
+    cast?: { id?: number; name: string; order?: number }[];
+    crew?: { id?: number; name: string; job: string; department?: string }[];
   };
   videos?: {
     results?: {
@@ -179,6 +183,9 @@ export interface TmdbPersonResult {
   name: string;
   media_type: "person";
   known_for?: TmdbRawResult[];
+  popularity?: number;
+  profile_path?: string | null;
+  known_for_department?: string;
 }
 
 /** Groq API response shape */

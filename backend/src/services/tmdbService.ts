@@ -17,6 +17,7 @@ import {
   TmdbDetails,
   EnrichedMedia,
   PartialEnrichedMedia,
+  PersonRef,
   TmdbRawResult,
   TmdbPaginatedResponse,
   TmdbDetailResponse,
@@ -78,6 +79,7 @@ export async function fetchEnrichedDataById(
     media_type: mediaType,
     genres: details.genres,
     director: details.director,
+    directors: details.directors,
     cast: details.cast,
     providers,
     runtime: details.runtime,
@@ -211,6 +213,8 @@ export function formatBasicTmdbResult(
       (item.title ? "movie" : "tv")) as MediaType,
     genres: genres,
     original_language: item.original_language || "",
+    vote_count: item.vote_count ?? 0,
+    backdrop_path: item.backdrop_path ?? null,
   };
 }
 
@@ -467,7 +471,8 @@ export async function getNativeTmdbRecommendations(
 
 export async function enrichWithDeepData(
   items: BasicTmdbResult[],
-  limit: number = 20
+  limit: number = 20,
+  { providers: withProviders = true }: { providers?: boolean } = {}
 ): Promise<EnrichedMedia[]> {
   if (!items || !Array.isArray(items)) return [];
 
@@ -489,18 +494,20 @@ export async function enrichWithDeepData(
       // 24h and it swallows OMDb failures instead of rejecting the item.
       fetchRatings(item.title, year),
       fetchTmdbDetails(item.id, type),
-      fetchWatchProviders(
-        item.id,
-        type,
-        Array.from(
-          new Set(
-            [
-              item.title,
-              (item as any).original_title || (item as any).original_name,
-            ].filter(Boolean)
+      withProviders
+        ? fetchWatchProviders(
+            item.id,
+            type,
+            Array.from(
+              new Set(
+                [
+                  item.title,
+                  (item as any).original_title || (item as any).original_name,
+                ].filter(Boolean)
+              )
+            )
           )
-        )
-      ),
+        : Promise.resolve([] as WatchProvider[]),
     ]);
 
     return {
@@ -513,8 +520,9 @@ export async function enrichWithDeepData(
       rotten_tomatoes: ratings.rt,
       imdb_id: (item as any).imdb_id || ratings.imdbId || null,
       director: details.director,
+      directors: details.directors,
       cast: details.cast,
-      genres: details.genres,
+      genres: details.genres.length > 0 ? details.genres : (item.genres ?? []),
       providers,
       runtime: details.runtime ?? ratings.runtime ?? null,
       number_of_seasons:
@@ -636,6 +644,7 @@ export async function fetchEnrichedData(
     ...searchResult,
     genres: details.genres,
     director: details.director,
+    directors: details.directors,
     cast: details.cast,
     imdb_rating: omdbData.imdb,
     rotten_tomatoes: omdbData.rt,
@@ -723,11 +732,19 @@ async function fetchTmdbRobust(
   );
 }
 
-/** Levenshtein-distance based similarity, normalized to [0, 1] (1 = identical). Case/punctuation-insensitive. */
-function calculateSimilarity(str1: string, str2: string): number {
+/** Lower-cases and strips accents, so "Am�lie" compares equal to "amelie". */
+function foldAccents(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase();
+}
+
+/** Levenshtein-distance based similarity, normalized to [0, 1] (1 = identical). Case/punctuation/accent-insensitive. */
+export function titleSimilarity(str1: string, str2: string): number {
   if (!str1 || !str2) return 0;
-  const s1 = str1.toLowerCase().replace(/[^a-z0-9]/g, "");
-  const s2 = str2.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const s1 = foldAccents(str1).replace(/[^\p{L}\p{N}]/gu, "");
+  const s2 = foldAccents(str2).replace(/[^\p{L}\p{N}]/gu, "");
   if (s1 === s2) return 1.0;
   if (s1.length === 0 || s2.length === 0) return 0.0;
 
@@ -752,6 +769,8 @@ function calculateSimilarity(str1: string, str2: string): number {
   const maxLength = Math.max(s1.length, s2.length);
   return (maxLength - distance) / maxLength;
 }
+
+const calculateSimilarity = titleSimilarity;
 
 interface ScoredTmdbResult extends TmdbRawResult {
   _similarityScore: number;
@@ -1010,17 +1029,32 @@ function parseTmdbDetails(
 ): TmdbDetails {
   const genres = data.genres ? data.genres.map((g) => g.name).slice(0, 3) : [];
 
+  const directors: PersonRef[] = [];
+  const seenDirectors = new Set<number>();
+  const addDirector = (p: { id?: number; name: string }) => {
+    if (typeof p.id !== "number" || seenDirectors.has(p.id)) return;
+    seenDirectors.add(p.id);
+    directors.push({ id: p.id, name: p.name });
+  };
+
   let director = "Unknown";
   if (mediaType === "movie") {
-    const d = data.credits?.crew?.find((p) => p.job === "Director");
-    if (d) director = d.name;
+    // Every credited director, so co-directed films link to both people.
+    const crew = (data.credits?.crew ?? []).filter((p) => p.job === "Director");
+    crew.forEach(addDirector);
+    const names = Array.from(new Set(crew.map((p) => p.name)));
+    if (names.length > 0) director = names.join(", ");
   } else if (data.created_by && data.created_by.length > 0) {
+    data.created_by.forEach(addDirector);
     director = data.created_by.map((c) => c.name).join(", ");
   } else {
     const exec = data.credits?.crew?.find(
       (p) => p.job === "Executive Producer"
     );
-    if (exec) director = exec.name;
+    if (exec) {
+      director = exec.name;
+      addDirector(exec);
+    }
   }
 
   const cast = data.credits?.cast?.slice(0, castLimit).map((c) => c.name) ?? [];
@@ -1053,7 +1087,7 @@ function parseTmdbDetails(
     }
   }
 
-  return { genres, director, cast, runtime, number_of_seasons };
+  return { genres, director, directors, cast, runtime, number_of_seasons };
 }
 
 /**
@@ -1115,6 +1149,7 @@ async function fetchTmdbDetails(
   return {
     genres: [],
     director: "Unknown",
+    directors: [],
     cast: [],
     runtime: null,
     number_of_seasons: null,
@@ -1233,9 +1268,12 @@ export async function fetchFullDetailsById(
     overview: data.overview ?? "",
     poster_path: data.poster_path ?? null,
     vote_average: data.vote_average ?? 0,
+    vote_count: data.vote_count ?? 0,
+    backdrop_path: data.backdrop_path ?? null,
     original_language: data.original_language || "",
     genres: details.genres,
     director: details.director,
+    directors: details.directors,
     cast: details.cast,
     providers,
     imdb_rating: ratings.imdb,
@@ -1416,5 +1454,10 @@ function formatTmdbResult(
     vote_average: result.vote_average || 0,
     media_type: mediaType,
     original_language: result.original_language || "",
+    genres: result.genre_ids
+      ? result.genre_ids.map((id) => GENRE_MAP[id]).filter(Boolean)
+      : [],
+    vote_count: result.vote_count ?? 0,
+    backdrop_path: result.backdrop_path ?? null,
   };
 }

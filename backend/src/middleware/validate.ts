@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import { z } from "zod";
+import { BROWSE_SORTS, DECADES, PERSON_ROLES } from "@cineblaze/shared";
 import { childLogger } from "../utils/logger.js";
 
 const log = childLogger("validate");
@@ -50,6 +51,31 @@ export function validateParams<T extends z.ZodType>(schema: T) {
       return;
     }
     Object.assign(req.params, result.data);
+    next();
+  };
+}
+
+/**
+ * Same, for the query string.
+ *
+ * The parsed value goes on `res.locals.query` rather than replacing
+ * `req.query`, which Express exposes as a getter. Controllers read the
+ * validated, coerced values from there.
+ */
+export function validateQuery<T extends z.ZodType>(schema: T) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const result = schema.safeParse(req.query);
+    if (!result.success) {
+      res.status(400).json({
+        error: "Invalid request",
+        issues: result.error.issues.map((issue) => ({
+          field: issue.path.join("."),
+          message: issue.message,
+        })),
+      });
+      return;
+    }
+    res.locals.query = result.data;
     next();
   };
 }
@@ -107,6 +133,7 @@ export const userEventSchema = z.object({
 });
 
 export const getSimilarSchema = z.object({
+  id: tmdbIdSchema.optional(),
   title: z.string().trim().min(1).max(500),
   media_type: mediaTypeSchema,
   year: yearSchema,
@@ -114,6 +141,7 @@ export const getSimilarSchema = z.object({
   overview: z.string().max(4_000).optional(),
   cast: z.array(z.string().max(120)).max(30).optional(),
   director: z.string().max(200).optional(),
+  original_language: z.string().max(10).optional(),
 });
 
 /**
@@ -143,6 +171,39 @@ export const mediaByIdParamsSchema = z.object({
 
 export const trendingPlatformParamsSchema = z.object({
   platform: z.enum(["netflix", "prime", "hotstar"]),
+});
+
+export const genreSlugParamsSchema = z.object({
+  slug: z.string().regex(/^[a-z0-9-]{2,40}$/),
+});
+
+export const browseQuerySchema = z.object({
+  type: mediaTypeSchema.default("movie"),
+  sort: z.enum(BROWSE_SORTS).default("popular"),
+  decade: z.enum(DECADES).optional(),
+  lang: z
+    .string()
+    .regex(/^[a-z]{2}$/)
+    .optional(),
+  tmdb: z.coerce.number().min(0).max(10).optional(),
+  imdb: z.coerce.number().min(0).max(10).optional(),
+  rt: z.coerce.number().int().min(0).max(100).optional(),
+  page: z.coerce.number().int().min(1).max(50).default(1),
+});
+
+export const personParamsSchema = z.object({ id: tmdbIdSchema });
+
+export const personQuerySchema = z.object({
+  role: z.enum(PERSON_ROLES).optional(),
+});
+
+export const personLookupQuerySchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  role: z.enum(PERSON_ROLES).optional(),
+});
+
+export const suggestQuerySchema = z.object({
+  q: z.string().trim().min(2).max(80),
 });
 
 export const webVitalsSchema = z.object({

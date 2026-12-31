@@ -26,6 +26,7 @@ export const sampleEnrichedMedia: EnrichedMedia = {
 
 export const sampleTmdbDetails: TmdbDetails = {
   director: "Christopher Nolan",
+  directors: [{ id: 525, name: "Christopher Nolan" }],
   cast: ["Matthew McConaughey", "Anne Hathaway", "Jessica Chastain"],
   genres: ["Adventure", "Drama", "Science Fiction"],
 };
