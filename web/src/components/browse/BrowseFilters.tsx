@@ -20,6 +20,7 @@ import {
 } from "@/lib/browse";
 import Button from "@/components/ui/Button";
 import Label from "@/components/ui/Label";
+import Select from "@/components/ui/Select";
 import FilterGroup from "./FilterGroup";
 import RatingFilter from "./RatingFilter";
 
@@ -115,7 +116,7 @@ export default function BrowseFilters({
         className="group pt-1"
         open={advancedCount > 0 ? true : undefined}
       >
-        <summary className="inline-flex min-h-[36px] cursor-pointer list-none items-center gap-2 rounded-full px-1 font-body text-sm font-medium text-ink-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 [&::-webkit-details-marker]:hidden">
+        <summary className="inline-flex min-h-[36px] cursor-pointer list-none items-center gap-2 rounded-control px-1 font-body text-sm font-medium text-ink-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 [&::-webkit-details-marker]:hidden">
           <SlidersHorizontal size={15} aria-hidden="true" />
           Language & ratings
           {advancedCount > 0 && (
@@ -128,28 +129,27 @@ export default function BrowseFilters({
         <div className="mt-2 space-y-2">
           <div className="flex items-center gap-3">
             <Label
-              as="label"
-              htmlFor="browse-lang"
+              as="span"
+              id="browse-lang-label"
               size="xs"
               className="w-24 shrink-0"
             >
               Language
             </Label>
-            <select
+            <Select
               id="browse-lang"
+              labelledBy="browse-lang-label"
               value={filters.lang ?? ""}
-              onChange={(event) =>
-                update({ lang: event.target.value || undefined })
-              }
-              className="h-9 min-w-[160px] rounded-full border border-muted bg-paper px-3 font-body text-sm text-ink focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2"
-            >
-              <option value="">Any language</option>
-              {BROWSE_LANGUAGES.map(({ code, label }) => (
-                <option key={code} value={code}>
-                  {label}
-                </option>
-              ))}
-            </select>
+              onChange={(lang) => update({ lang: lang || undefined })}
+              options={[
+                { value: "", label: "Any language" },
+                ...BROWSE_LANGUAGES.map(({ code, label }) => ({
+                  value: code,
+                  label,
+                })),
+              ]}
+              className="w-[200px]"
+            />
           </div>
 
           <RatingFilter
@@ -167,6 +167,7 @@ export default function BrowseFilters({
         <div className="flex justify-end border-t border-rule pt-2">
           <Button
             variant="quiet"
+            shape="soft"
             onClick={() =>
               apply({ type: filters.type, sort: filters.sort, page: 1 })
             }

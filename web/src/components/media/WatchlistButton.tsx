@@ -57,6 +57,7 @@ export default function WatchlistButton({
         type="button"
         variant={saved ? "ghost" : "ember"}
         size="page"
+        shape="soft"
         onClick={handleClick}
         disabled={pending}
         isLoading={pending}

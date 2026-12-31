@@ -18,7 +18,7 @@ export default function GenreBrowseRow() {
           <li key={genre.slug}>
             <Link
               href={`/genre/${genre.slug}`}
-              className="inline-flex min-h-[36px] items-center rounded-full border border-rule bg-paper-2 px-3.5 py-1.5 font-body text-sm font-medium text-ink transition-colors duration-short hover:border-muted/50 hover:bg-paper-3 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2"
+              className="inline-flex min-h-[36px] items-center rounded-control border border-rule bg-paper-2 px-3.5 py-1.5 font-body text-sm font-medium text-ink transition-colors duration-short hover:border-muted/50 hover:bg-paper-3 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2"
             >
               {genre.label}
             </Link>

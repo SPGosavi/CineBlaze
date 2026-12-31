@@ -249,6 +249,7 @@ export default function FilmographyGrid({
         <div className="flex justify-center">
           <Button
             variant="ghost"
+            shape="soft"
             onClick={() => setVisible((v) => v + PAGE_SIZE)}
           >
             Show more ({results.length - visible} left)

@@ -53,6 +53,7 @@ export default function FilterGroup<T extends string | number>({
             <Pill
               key={String(option.value)}
               size="sm"
+              shape="soft"
               role="radio"
               aria-checked={checked}
               selected={checked}

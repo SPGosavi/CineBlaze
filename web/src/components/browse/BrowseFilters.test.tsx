@@ -26,6 +26,26 @@ describe("BrowseFilters", () => {
     });
   });
 
+  it("writes the chosen language from the custom dropdown", async () => {
+    replace.mockClear();
+    render(
+      <BrowseFilters
+        filters={{ type: "movie", sort: "popular", page: 1 }}
+        availableTypes={["movie", "tv"]}
+        genreLabel="Action"
+      />
+    );
+
+    await userEvent.click(screen.getByText("Language & ratings"));
+    await userEvent.click(
+      screen.getByRole("button", { name: /language any language/i })
+    );
+    await userEvent.click(screen.getByRole("option", { name: "Japanese" }));
+    expect(replace).toHaveBeenCalledWith("/genre/action?lang=ja", {
+      scroll: false,
+    });
+  });
+
   it("disables media types the genre does not support", () => {
     render(
       <BrowseFilters

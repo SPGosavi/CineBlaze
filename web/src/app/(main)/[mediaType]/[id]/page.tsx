@@ -410,14 +410,14 @@ export default async function MediaDetailPage(
             </div>
 
             {inTheatres && (
-              <div className="inline-flex items-center gap-2 rounded-full border border-accent/40 bg-accent/10 px-3.5 py-1.5 text-xs font-medium text-accent">
+              <div className="inline-flex items-center gap-2 rounded-control border border-accent/40 bg-accent/10 px-3.5 py-1.5 text-xs font-medium text-accent">
                 <Ticket size={14} aria-hidden="true" />
                 <span>In theatres now</span>
               </div>
             )}
 
             {isUpcoming && (
-              <div className="inline-flex items-center gap-2 rounded-full border border-accent/40 bg-accent/10 px-3.5 py-1.5 text-xs font-medium text-accent">
+              <div className="inline-flex items-center gap-2 rounded-control border border-accent/40 bg-accent/10 px-3.5 py-1.5 text-xs font-medium text-accent">
                 <Calendar size={14} aria-hidden="true" />
                 <span>Upcoming Movie</span>
               </div>
@@ -491,7 +491,7 @@ function ProviderLinkItem({ provider }: { provider: WatchProvider }) {
         href={provider.link}
         target="_blank"
         rel="noopener noreferrer"
-        className="inline-flex items-center gap-2 rounded-full border border-rule bg-paper-2 px-3 py-1.5 font-body text-xs font-medium text-ink transition-colors hover:border-muted/50 hover:bg-paper-3 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px]"
+        className="inline-flex items-center gap-2 rounded-control border border-rule bg-paper-2 px-3 py-1.5 font-body text-xs font-medium text-ink transition-colors hover:border-muted/50 hover:bg-paper-3 focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 active:translate-y-[1px]"
       >
         <ProviderBadge provider={provider} />
         <ExternalLink size={12} aria-hidden="true" className="text-muted" />
@@ -501,7 +501,7 @@ function ProviderLinkItem({ provider }: { provider: WatchProvider }) {
   }
 
   return (
-    <div className="inline-flex items-center gap-2 rounded-full border border-rule bg-paper-2 px-3 py-1.5 font-body text-xs font-medium text-ink">
+    <div className="inline-flex items-center gap-2 rounded-control border border-rule bg-paper-2 px-3 py-1.5 font-body text-xs font-medium text-ink">
       <ProviderBadge provider={provider} />
     </div>
   );
