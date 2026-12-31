@@ -23,6 +23,10 @@ import {
   semanticSearchByQuery,
 } from "../services/embeddingService.js";
 import { applyClickFeedbackPriors } from "../services/rankingService.js";
+import {
+  getNowPlayingMovieIds,
+  markInTheaters,
+} from "../services/theatricalService.js";
 import { getLanguageCodes, getGenreIds } from "../utils/languageMap.js";
 import { splitRefinementQuery } from "../utils/queryParser.js";
 import { directSearchSchema } from "../middleware/validate.js";
@@ -80,6 +84,19 @@ function mergeMoodGenres(
 }
 
 /**
+ * Adds the now-playing flag at read time rather than storing it, so a cached
+ * detail payload never carries a stale "in theatres" badge longer than the
+ * now-playing list itself.
+ */
+async function withTheatricalStatus(
+  item: EnrichedMedia
+): Promise<EnrichedMedia> {
+  if (item.media_type !== "movie") return item;
+  const nowPlaying = await getNowPlayingMovieIds();
+  return markInTheaters([item], nowPlaying)[0];
+}
+
+/**
  * `GET /api/media/:mediaType/:id` — full record for a single title.
  *
  * A GET rather than a reuse of `POST /api/media-details` because this is a
@@ -111,7 +128,7 @@ export const getMediaById = async (
   const cacheKey = CacheKeys.details(mediaType, numericId);
   const cached = await cache.get<EnrichedMedia>(cacheKey);
   if (cached) {
-    res.json(cached);
+    res.json(await withTheatricalStatus(cached));
     return;
   }
 
@@ -140,7 +157,7 @@ export const getMediaById = async (
       });
     }
 
-    res.json(data);
+    res.json(await withTheatricalStatus(data));
   } catch (e) {
     log.error({ err: String(e) }, "[Media] Detail fetch error:");
     res.status(500).json({ error: "Failed to fetch details" });

@@ -29,6 +29,14 @@ vi.mock("../cache/index.js", () => ({
     ratings: () => `ratings:test`,
     similar: (type: string, title: string, year?: string) =>
       `similar:${type}:${title.toLowerCase().trim()}:${year ?? ""}`,
+    similarById: (type: string, id: number) => `similar:v2:${type}:${id}`,
+    nowPlaying: (regions: string) => `nowPlaying:${regions}`,
+    browse: (slug: string, f: object) => `browse:${slug}:${JSON.stringify(f)}`,
+    person: (id: number, role: string) => `person:${id}:${role}`,
+    personLookup: (name: string, role: string) =>
+      `personLookup:${name}:${role}`,
+    personDetect: (candidate: string) => `personDetect:${candidate}`,
+    suggest: (q: string) => `suggest:${q}`,
   },
 }));
 
@@ -156,6 +164,31 @@ describe("API Integration Tests (6B.4)", () => {
       expect(res.body.results.length).toBeGreaterThan(0);
       expect(res.body.results[0]).toHaveProperty("id");
       expect(res.body.results[0]).toHaveProperty("title");
+    });
+
+    it("marks movies that TMDB lists as now playing", async () => {
+      const res = await withAuth(request(app).get("/api/trending/all"));
+
+      expect(res.status).toBe(200);
+      // The mocked fetchTmdb returns movie 101 for every list, including
+      // /movie/now_playing, so the trending copy of 101 is in theatres.
+      expect(res.body.results[0]).toMatchObject({
+        id: 101,
+        in_theaters: true,
+      });
+    });
+  });
+
+  describe("GET /api/trending/anime", () => {
+    it("queries TMDB with the anime keyword", async () => {
+      const { fetchTmdb } = await import("../services/tmdbService.js");
+      const res = await withAuth(request(app).get("/api/trending/anime"));
+
+      expect(res.status).toBe(200);
+      expect(Array.isArray(res.body.results)).toBe(true);
+      const urls = vi.mocked(fetchTmdb).mock.calls.map(([url]) => url);
+      expect(urls.some((u) => u.includes("discover/tv"))).toBe(true);
+      expect(urls.every((u) => u.includes("with_keywords=210024"))).toBe(true);
     });
   });
 

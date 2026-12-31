@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
-import { getTrending } from "@/lib/server-api";
+import { getTrending, type TrendingShelfKey } from "@/lib/server-api";
 import { sanitizeMediaList } from "@/lib/sanitize";
 import { SITE_DESCRIPTION } from "@/lib/constants";
 import SearchBar from "@/components/search/SearchBar";
@@ -19,15 +19,22 @@ export const metadata: Metadata = {
 };
 
 interface ShelfSpec {
-  key: "all" | "netflix" | "prime";
+  key: TrendingShelfKey;
   title: string;
   density?: "spacious" | "compact";
+  href?: string;
 }
 
 const SHELVES: ShelfSpec[] = [
   { key: "all", title: "Trending now", density: "spacious" },
   { key: "netflix", title: "Popular on Netflix", density: "compact" },
   { key: "prime", title: "Popular on Prime Video", density: "compact" },
+  {
+    key: "anime",
+    title: "Popular anime",
+    density: "compact",
+    href: "/genre/anime?type=tv",
+  },
 ];
 
 /**
@@ -38,11 +45,13 @@ async function TrendingShelf({
   title,
   priority,
   density = "compact",
+  href,
 }: {
   shelf: ShelfSpec["key"];
   title: string;
   priority: boolean;
   density?: "spacious" | "compact";
+  href?: string;
 }) {
   const result = await getTrending(shelf);
 
@@ -67,6 +76,7 @@ async function TrendingShelf({
       items={sanitizeMediaList(result.data)}
       priority={priority}
       density={density}
+      href={href}
     />
   );
 }
@@ -96,13 +106,14 @@ export default function DiscoverPage() {
       {/* Shelves */}
       <div className="space-y-12">
         <ForYouShelf />
-        {SHELVES.map(({ key, title, density }, index) => (
+        {SHELVES.map(({ key, title, density, href }, index) => (
           <Suspense key={key} fallback={<TrendingRowSkeleton />}>
             <TrendingShelf
               shelf={key}
               title={title}
               priority={index === 0}
               density={density}
+              href={href}
             />
           </Suspense>
         ))}

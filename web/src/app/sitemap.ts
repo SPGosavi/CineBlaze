@@ -33,6 +33,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const shelves = await Promise.all([
     getTrending("all"),
     getTrending("indian"),
+    getTrending("anime"),
     getTrending("netflix"),
     getTrending("prime"),
   ]);

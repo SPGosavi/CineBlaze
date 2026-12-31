@@ -8,12 +8,18 @@ import {
   fetchEnrichedDataById,
   fetchRatings,
 } from "../services/tmdbService.js";
+import {
+  getNowPlayingMovieIds,
+  markInTheaters,
+} from "../services/theatricalService.js";
 import { mapSettledLimit } from "../utils/concurrency.js";
 import { childLogger } from "../utils/logger.js";
 import {
   TrendingResponse,
   EnrichedMedia,
   BasicTmdbResult,
+  TmdbRawResult,
+  ANIME_KEYWORD_ID,
 } from "../types/index.js";
 
 const log = childLogger("trending");
@@ -104,22 +110,29 @@ async function serveShelf(
 
 export async function loadTrendingAll(): Promise<EnrichedMedia[]> {
   const url = `https://api.themoviedb.org/3/trending/all/week?api_key=${TMDB_API_KEY}&language=en-US`;
-  const data = await fetchTmdb(url);
+  const [data, nowPlaying] = await Promise.all([
+    fetchTmdb(url),
+    getNowPlayingMovieIds(),
+  ]);
 
   const basicResults = data.results
     .map((item) => formatBasicTmdbResult(item))
     .filter((item): item is BasicTmdbResult => item !== null);
 
-  return enrichShelf(basicResults.slice(0, 12));
+  return markInTheaters(
+    await enrichShelf(basicResults.slice(0, 12)),
+    nowPlaying
+  );
 }
 
 export async function loadTrendingIndian(): Promise<EnrichedMedia[]> {
   const movieUrl = `https://api.themoviedb.org/3/discover/movie?api_key=${TMDB_API_KEY}&region=IN&sort_by=popularity.desc&with_original_language=hi|te|ta|ml`;
   const tvUrl = `https://api.themoviedb.org/3/discover/tv?api_key=${TMDB_API_KEY}&watch_region=IN&sort_by=popularity.desc&with_original_language=hi|te|ta|ml`;
 
-  const [movies, tv] = await Promise.all([
+  const [movies, tv, nowPlaying] = await Promise.all([
     fetchTmdb(movieUrl),
     fetchTmdb(tvUrl),
+    getNowPlayingMovieIds(),
   ]);
 
   const basicResults = [
@@ -131,7 +144,55 @@ export async function loadTrendingIndian(): Promise<EnrichedMedia[]> {
     .filter((item): item is BasicTmdbResult => item !== null)
     .sort(() => Math.random() - 0.5);
 
-  return enrichShelf(basicResults.slice(0, 12));
+  return markInTheaters(
+    await enrichShelf(basicResults.slice(0, 12)),
+    nowPlaying
+  );
+}
+
+/**
+ * Popular anime: TMDB's "anime" keyword plus the Animation genre, which keeps
+ * out live-action adaptations that carry the keyword. Mostly series, with a
+ * few films interleaved so they are not buried at the end of the row.
+ */
+export async function loadTrendingAnime(): Promise<EnrichedMedia[]> {
+  const today = new Date().toISOString().slice(0, 10);
+  const base = `api_key=${TMDB_API_KEY}&language=en-US&with_genres=16&with_keywords=${ANIME_KEYWORD_ID}&sort_by=popularity.desc`;
+  const tvUrl = `https://api.themoviedb.org/3/discover/tv?${base}&vote_count.gte=50&first_air_date.lte=${today}&include_null_first_air_dates=false`;
+  const movieUrl = `https://api.themoviedb.org/3/discover/movie?${base}&vote_count.gte=100&primary_release_date.lte=${today}`;
+
+  const [tv, movies] = await Promise.allSettled([
+    fetchTmdb(tvUrl),
+    fetchTmdb(movieUrl),
+  ]);
+  if (tv.status === "rejected" && movies.status === "rejected") {
+    throw tv.reason;
+  }
+
+  const format = (
+    settled: PromiseSettledResult<{ results: TmdbRawResult[] }>,
+    type: "movie" | "tv"
+  ): BasicTmdbResult[] =>
+    settled.status === "fulfilled"
+      ? (settled.value.results ?? [])
+          .map((item) => formatBasicTmdbResult(item, type))
+          .filter((item): item is BasicTmdbResult => item !== null)
+      : [];
+
+  const series = format(tv, "tv");
+  const films = format(movies, "movie");
+  const filmTarget = series.length >= 9 ? 3 : 12 - series.length;
+  const pickedSeries = series.slice(0, 12 - Math.min(filmTarget, films.length));
+  const pickedFilms = films.slice(0, 12 - pickedSeries.length);
+
+  // tv, tv, tv, movie, tv, tv, tv, movie, ...
+  const mixed: BasicTmdbResult[] = [];
+  while (pickedSeries.length > 0 || pickedFilms.length > 0) {
+    mixed.push(...pickedSeries.splice(0, 3));
+    if (pickedFilms.length > 0) mixed.push(pickedFilms.shift()!);
+  }
+
+  return enrichShelf(mixed.slice(0, 12));
 }
 
 export async function loadTrendingPlatform(
@@ -154,6 +215,13 @@ export const getTrendingAll = async (
   res: Response
 ): Promise<void> => {
   await serveShelf(res, CacheKeys.trending("all"), loadTrendingAll);
+};
+
+export const getTrendingAnime = async (
+  _req: Request,
+  res: Response
+): Promise<void> => {
+  await serveShelf(res, CacheKeys.trending("anime"), loadTrendingAnime);
 };
 
 export const getTrendingIndian = async (

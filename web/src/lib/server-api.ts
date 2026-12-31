@@ -146,11 +146,13 @@ function narrow<T>(
 
 // ─── Trending (ISR) ─────────────────────────────────────────────────────────
 
+export type TrendingShelfKey = "all" | "indian" | "anime" | "netflix" | "prime";
+
 export async function getTrending(
-  shelf: "all" | "indian" | "netflix" | "prime"
+  shelf: TrendingShelfKey
 ): Promise<FetchResult<EnrichedMedia[]>> {
   const path =
-    shelf === "all" || shelf === "indian"
+    shelf === "all" || shelf === "indian" || shelf === "anime"
       ? `/api/trending/${shelf}`
       : `/api/trending/platform/${shelf}`;
 

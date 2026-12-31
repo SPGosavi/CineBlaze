@@ -1,6 +1,7 @@
 import express, { Router } from "express";
 import {
   getTrendingAll,
+  getTrendingAnime,
   getTrendingIndian,
   getTrendingPlatform,
 } from "../controllers/trendingController.js";
@@ -63,6 +64,7 @@ const tmdbLimiter = rateLimit({
 router.get("/trending/all", tmdbLimiter, getTrendingAll);
 router.get("/trending/global", tmdbLimiter, getTrendingAll);
 router.get("/trending/indian", tmdbLimiter, getTrendingIndian);
+router.get("/trending/anime", tmdbLimiter, getTrendingAnime);
 router.get(
   "/trending/platform/:platform",
   tmdbLimiter,
