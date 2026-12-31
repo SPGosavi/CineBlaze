@@ -1,18 +1,26 @@
 import "server-only";
 
 import type {
+  BrowseFilters,
+  BrowseResponse,
   EnrichedMedia,
   MediaType,
   MoviesResponse,
+  PersonLookupResponse,
+  PersonResponse,
+  PersonRole,
+  PersonSummary,
   SimilarResponse,
   TrendingResponse,
 } from "@cineblaze/shared";
 import {
   AI_REQUEST_TIMEOUT,
+  BROWSE_REQUEST_TIMEOUT,
   DEFAULT_REQUEST_TIMEOUT,
   DETAIL_REVALIDATE_SECONDS,
   TRENDING_REVALIDATE_SECONDS,
 } from "./constants";
+import { toQueryString } from "./browse";
 
 /**
  * Origin of the Express API, as seen from the Next.js server.
@@ -51,7 +59,12 @@ const authHeaders = (): Record<string, string> =>
 export type FetchResult<T> =
   | { status: "ok"; data: T }
   | { status: "empty" }
-  | { status: "failed"; reason: string };
+  | {
+      status: "failed";
+      reason: string;
+      /** Upstream HTTP status, when the backend answered at all. */
+      httpStatus?: number;
+    };
 
 interface RequestOptions {
   /** Seconds before the cached response is considered stale. */
@@ -103,6 +116,7 @@ async function request<T>(
       return {
         status: "failed",
         reason: `Upstream responded ${response.status}`,
+        httpStatus: response.status,
       };
     }
 
@@ -146,11 +160,13 @@ function narrow<T>(
 
 // ─── Trending (ISR) ─────────────────────────────────────────────────────────
 
+export type TrendingShelfKey = "all" | "indian" | "anime" | "netflix" | "prime";
+
 export async function getTrending(
-  shelf: "all" | "indian" | "netflix" | "prime"
+  shelf: TrendingShelfKey
 ): Promise<FetchResult<EnrichedMedia[]>> {
   const path =
-    shelf === "all" || shelf === "indian"
+    shelf === "all" || shelf === "indian" || shelf === "anime"
       ? `/api/trending/${shelf}`
       : `/api/trending/platform/${shelf}`;
 
@@ -160,6 +176,65 @@ export async function getTrending(
   });
 
   return narrow(result, (data) => data.results ?? []);
+}
+
+// ─── Browse & People (ISR) ──────────────────────────────────────────────────
+
+export async function browseGenre(
+  slug: string,
+  filters: BrowseFilters
+): Promise<FetchResult<BrowseResponse>> {
+  // The backend wants every field explicitly, so send defaults too.
+  const query = toQueryString(filters, { includeDefaults: true });
+  const result = await get<BrowseResponse>(
+    `/api/browse/genre/${encodeURIComponent(slug)}?${query}`,
+    {
+      revalidate: TRENDING_REVALIDATE_SECONDS,
+      timeoutMs: BROWSE_REQUEST_TIMEOUT,
+      tags: ["browse", `browse:${slug}`],
+    }
+  );
+  if (result.status === "failed" && result.httpStatus === 404) {
+    return { status: "empty" };
+  }
+  return result;
+}
+
+export async function getPerson(
+  id: number,
+  role?: PersonRole
+): Promise<FetchResult<PersonResponse>> {
+  const result = await get<PersonResponse>(
+    `/api/person/${id}${role ? `?role=${role}` : ""}`,
+    {
+      revalidate: DETAIL_REVALIDATE_SECONDS,
+      timeoutMs: BROWSE_REQUEST_TIMEOUT,
+      tags: [`person:${id}`],
+    }
+  );
+  if (result.status === "failed" && result.httpStatus === 404) {
+    return { status: "empty" };
+  }
+  return result;
+}
+
+export async function lookupPerson(
+  name: string,
+  role?: PersonRole
+): Promise<FetchResult<number>> {
+  const params = new URLSearchParams({ name });
+  if (role) params.set("role", role);
+  const result = await get<PersonLookupResponse>(
+    `/api/person/lookup?${params.toString()}`,
+    { revalidate: DETAIL_REVALIDATE_SECONDS }
+  );
+  if (result.status === "failed" && result.httpStatus === 404) {
+    return { status: "empty" };
+  }
+  if (result.status !== "ok") return result;
+  return result.data.id
+    ? { status: "ok", data: result.data.id }
+    : { status: "empty" };
 }
 
 // ─── Detail (SSR, long revalidate) ──────────────────────────────────────────
@@ -178,7 +253,7 @@ export async function getMediaDetails(
   // The endpoint answers 404 for an unknown id, which `request` reports as a
   // failure. Separate it out so the page renders notFound() rather than an
   // error boundary.
-  if (result.status === "failed" && result.reason.includes("404")) {
+  if (result.status === "failed" && result.httpStatus === 404) {
     return { status: "empty" };
   }
 
@@ -191,6 +266,7 @@ export async function getSimilar(
   const result = await post<SimilarResponse>(
     "/api/get-similar",
     {
+      id: item.id,
       title: item.title,
       media_type: item.media_type,
       year: item.release_date?.split("-")[0] ?? "",
@@ -198,6 +274,7 @@ export async function getSimilar(
       overview: item.overview ?? "",
       cast: item.cast ?? [],
       director: item.director ?? "Unknown",
+      original_language: item.original_language ?? "",
     },
     {
       revalidate: DETAIL_REVALIDATE_SECONDS,
@@ -245,4 +322,25 @@ export async function findMovies(
   );
 
   return narrow(result, (data) => data.movies ?? []);
+}
+
+/**
+ * Direct ("Find a title") search with the people strip. An answer with no
+ * titles but a matching person is still worth rendering, so only a response
+ * with neither counts as empty.
+ */
+export async function directSearchWithPeople(
+  query: string
+): Promise<FetchResult<{ movies: EnrichedMedia[]; people: PersonSummary[] }>> {
+  const result = await post<MoviesResponse>(
+    "/api/direct-search",
+    { query },
+    { cache: "no-store", timeoutMs: DEFAULT_REQUEST_TIMEOUT }
+  );
+  if (result.status !== "ok") return result;
+  const movies = result.data.movies ?? [];
+  const people = result.data.people ?? [];
+  return movies.length > 0 || people.length > 0
+    ? { status: "ok", data: { movies, people } }
+    : { status: "empty" };
 }

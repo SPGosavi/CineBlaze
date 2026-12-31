@@ -17,8 +17,11 @@ import {
   TmdbDetails,
   EnrichedMedia,
   PartialEnrichedMedia,
+  PersonRef,
+  Suggestion,
   TmdbRawResult,
   TmdbPaginatedResponse,
+  TmdbPersonResult,
   TmdbDetailResponse,
   TmdbWatchProvidersResponse,
   OmdbResponse,
@@ -78,6 +81,7 @@ export async function fetchEnrichedDataById(
     media_type: mediaType,
     genres: details.genres,
     director: details.director,
+    directors: details.directors,
     cast: details.cast,
     providers,
     runtime: details.runtime,
@@ -211,6 +215,8 @@ export function formatBasicTmdbResult(
       (item.title ? "movie" : "tv")) as MediaType,
     genres: genres,
     original_language: item.original_language || "",
+    vote_count: item.vote_count ?? 0,
+    backdrop_path: item.backdrop_path ?? null,
   };
 }
 
@@ -280,152 +286,443 @@ function buildDirectSearchFallbackQueries(searchQuery: string): string[] {
   return candidates.slice(0, 5);
 }
 
-export async function searchTmdbDirect(
+/** Lower-case, accent-free, punctuation-free, without a leading "the". */
+export function normalizeTitle(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^the /, "");
+}
+
+/** Pulls a trailing "2021" or "(2021)" off a query. */
+export function splitTrailingYear(query: string): {
+  text: string;
+  year: string | null;
+} {
+  const match = /^(.+?)\s*\(?((?:19|20)\d{2})\)?\s*$/.exec(query.trim());
+  if (!match) return { text: query.trim(), year: null };
+  return { text: match[1].trim(), year: match[2] };
+}
+
+/**
+ * Scores direct-search candidates so the title the user typed wins over a
+ * merely popular partial match, while popularity still breaks ties between
+ * similar titles (e.g. remakes).
+ */
+export function scoreDirectResult(
+  query: string,
+  item: TmdbRawResult,
+  preferredType: MediaType | null = null
+): number {
+  const q = normalizeTitle(query);
+  const title = item.title || item.name || "";
+  const original = item.original_title || item.original_name || "";
+  const nt = normalizeTitle(title);
+  const no = normalizeTitle(original);
+
+  const similarity = Math.max(
+    titleSimilarity(query, title),
+    titleSimilarity(query, original)
+  );
+  const exact = q && (nt === q || no === q) ? 1 : 0;
+  const prefix = q && (nt.startsWith(q) || no.startsWith(q)) ? 1 : 0;
+
+  return (
+    3.0 * similarity +
+    1.5 * exact +
+    0.8 * prefix +
+    0.35 * Math.log10(1 + (item.vote_count ?? 0)) +
+    0.25 * Math.log10(1 + (item.popularity ?? 0)) -
+    (item.poster_path ? 0 : 1) +
+    (preferredType && item.media_type === preferredType ? 0.5 : 0)
+  );
+}
+
+export interface DirectSearchPerson {
+  id: number;
+  name: string;
+  profile_path: string | null;
+  department: string;
+  known_for: string[];
+  popularity: number;
+  similarity: number;
+}
+
+export interface DirectSearchResult {
+  results: BasicTmdbResult[];
+  people: DirectSearchPerson[];
+  /** True when some title matched the query exactly or as a prefix. */
+  hasTitleMatch: boolean;
+}
+
+const DIRECT_RESULT_LIMIT = 20;
+
+/**
+ * Title search for the "Find a title" mode and the AI fast paths.
+ *
+ * - A trailing year ("dune 2021") switches to year-filtered movie/TV search.
+ * - Two pages of /search/multi are re-ranked by `scoreDirectResult` rather
+ *   than kept in TMDB's order.
+ * - Person hits come back separately so the UI can show a people strip.
+ * - The spelling-relaxation fallback runs only when nothing matched.
+ */
+export async function searchTmdbDirectDetailed(
   query: string
-): Promise<BasicTmdbResult[]> {
-  try {
-    const normalizedInput = query.trim().replace(/\s+/g, " ");
-    log.debug(`[TMDB] Direct Search for: "${normalizedInput}"`);
+): Promise<DirectSearchResult> {
+  const normalizedInput = query.trim().replace(/\s+/g, " ");
+  log.debug(`[TMDB] Direct Search for: "${normalizedInput}"`);
 
-    // Strip generic suffixes/prefixes that confuse TMDB search
-    let cleanedQuery = normalizedInput
-      .replace(/\b(movies?|films?|shows?|series)\b/gi, "")
-      .trim();
+  // Strip generic suffixes/prefixes that confuse TMDB search, remembering
+  // whether the user hinted at a media type.
+  const preferredType: MediaType | null = /\b(series|shows?|tv)\b/i.test(
+    normalizedInput
+  )
+    ? "tv"
+    : /\b(movies?|films?)\b/i.test(normalizedInput)
+      ? "movie"
+      : null;
+  let searchQuery = normalizedInput
+    .replace(/\b(movies?|films?|shows?|series)\b/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!searchQuery) searchQuery = normalizedInput;
 
-    if (!cleanedQuery) cleanedQuery = normalizedInput; // safety fallback
+  const { text, year } = splitTrailingYear(searchQuery);
+  const rankingQuery = year ? text : searchQuery;
 
-    const searchQuery =
-      cleanedQuery !== normalizedInput ? cleanedQuery : normalizedInput;
+  const buildMultiUrl = (q: string, page = 1) =>
+    `https://api.themoviedb.org/3/search/multi?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(q)}&language=en-US&include_adult=false&page=${page}`;
 
-    if (cleanedQuery !== normalizedInput) {
-      log.debug(
-        `[TMDB] Cleaned query: "${normalizedInput}" → "${searchQuery}"`
+  let raw: TmdbRawResult[] = [];
+
+  if (year) {
+    const [movies, tv] = await Promise.allSettled([
+      fetchTmdb(
+        `https://api.themoviedb.org/3/search/movie?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(text)}&primary_release_year=${year}&language=en-US&include_adult=false&page=1`
+      ),
+      fetchTmdb(
+        `https://api.themoviedb.org/3/search/tv?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(text)}&first_air_date_year=${year}&language=en-US&include_adult=false&page=1`
+      ),
+    ]);
+    if (movies.status === "fulfilled") {
+      raw.push(
+        ...(movies.value.results ?? []).map((m) => ({
+          ...m,
+          media_type: "movie",
+        }))
       );
     }
+    if (tv.status === "fulfilled") {
+      raw.push(
+        ...(tv.value.results ?? []).map((t) => ({ ...t, media_type: "tv" }))
+      );
+    }
+  }
 
-    const buildMultiUrl = (q: string) =>
-      `https://api.themoviedb.org/3/search/multi?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(q)}&language=en-US&page=1`;
+  // Not a year query, or the year filter found nothing: plain multi search.
+  if (raw.length === 0) {
+    const first = await fetchTmdb(buildMultiUrl(searchQuery));
+    raw = [...(first.results ?? [])];
+    if ((first.results?.length ?? 0) >= 20 && (first.total_pages ?? 1) > 1) {
+      try {
+        const second = await fetchTmdb(buildMultiUrl(searchQuery, 2));
+        raw.push(...(second.results ?? []));
+      } catch {
+        // Page two is a bonus; page one is already a usable answer.
+      }
+    }
 
-    const data = await fetchTmdb(buildMultiUrl(searchQuery));
-    let combined = extractMediaFromMultiResults(data.results);
-
-    // Case-insensitivity fallback: if the raw query returned nothing and differs
-    // from Title Case (e.g. "how i met your mother"), retry with Title Case.
-    if (combined.length === 0) {
+    // Case-insensitivity fallback: if the raw query returned nothing and
+    // differs from Title Case (e.g. "how i met your mother"), retry.
+    if (raw.length === 0) {
       const titleCased = toTitleCase(searchQuery);
       if (titleCased !== searchQuery) {
         log.debug(
           `[TMDB] Retrying direct search with Title Case: "${titleCased}"`
         );
-        const titleData = await fetchTmdb(buildMultiUrl(titleCased));
-        combined = extractMediaFromMultiResults(titleData.results);
+        raw = [...((await fetchTmdb(buildMultiUrl(titleCased))).results ?? [])];
       }
     }
+  }
 
-    // Spelling / transliteration relaxation fallback:
-    // Query sub-phrases / prefixes and rank candidates against the full query.
-    if (combined.length === 0) {
-      const fallbackQueries = buildDirectSearchFallbackQueries(searchQuery);
-      const fuzzyCandidates: ScoredTmdbResult[] = [];
+  const people: DirectSearchPerson[] = raw
+    .filter((item) => item.media_type === "person")
+    .map((item) => {
+      const person = item as unknown as TmdbPersonResult;
+      return {
+        id: person.id,
+        name: person.name,
+        profile_path: person.profile_path ?? null,
+        department: person.known_for_department ?? "",
+        known_for: (person.known_for ?? [])
+          .map((k) => k.title || k.name || "")
+          .filter(Boolean)
+          .slice(0, 3),
+        popularity: person.popularity ?? 0,
+        similarity: titleSimilarity(rankingQuery, person.name),
+      };
+    })
+    .filter((p) => p.similarity >= 0.8)
+    .sort((a, b) => b.similarity - a.similarity || b.popularity - a.popularity)
+    .slice(0, 3);
 
-      for (const subQuery of fallbackQueries) {
-        log.debug(`[TMDB] Direct search spelling fallback: "${subQuery}"`);
-        const subData = await fetchTmdb(buildMultiUrl(subQuery));
-        const subResults = extractMediaFromMultiResults(subData.results);
+  let combined = extractMediaFromMultiResults(raw);
 
-        for (const item of subResults) {
-          const t = item.title || item.name || "";
-          const ot = item.original_title || item.original_name || "";
-          const score = Math.max(
-            calculateSimilarity(searchQuery, t),
-            calculateSimilarity(searchQuery, ot)
-          );
-          if (score >= 0.55) {
-            fuzzyCandidates.push({
-              ...item,
-              _similarityScore: score,
-            });
-          }
-        }
-      }
+  // Spelling / transliteration relaxation fallback:
+  // Query sub-phrases / prefixes and rank candidates against the full query.
+  if (combined.length === 0) {
+    const fallbackQueries = buildDirectSearchFallbackQueries(rankingQuery);
+    const fuzzyCandidates: TmdbRawResult[] = [];
 
-      if (fuzzyCandidates.length > 0) {
-        fuzzyCandidates.sort((a, b) => {
-          if (b._similarityScore !== a._similarityScore) {
-            return b._similarityScore - a._similarityScore;
-          }
-          return (b.vote_average || 0) - (a.vote_average || 0);
-        });
-        combined = fuzzyCandidates;
+    for (const subQuery of fallbackQueries) {
+      log.debug(`[TMDB] Direct search spelling fallback: "${subQuery}"`);
+      const subData = await fetchTmdb(buildMultiUrl(subQuery));
+      for (const item of extractMediaFromMultiResults(subData.results)) {
+        const score = Math.max(
+          calculateSimilarity(rankingQuery, item.title || item.name || ""),
+          calculateSimilarity(
+            rankingQuery,
+            item.original_title || item.original_name || ""
+          )
+        );
+        if (score >= 0.55) fuzzyCandidates.push(item);
       }
     }
+    combined = fuzzyCandidates;
+  }
 
-    // De-duplicate by ID
-    const seen = new Set();
-    const unique = combined.filter((item) => {
-      if (!item.id) return false;
-      const duplicate = seen.has(item.id);
-      seen.add(item.id);
-      return !duplicate;
-    });
+  // De-duplicate by media type + id.
+  const seen = new Set<string>();
+  const unique = combined.filter((item) => {
+    if (!item.id) return false;
+    const key = `${item.media_type}:${item.id}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 
-    return unique
-      .slice(0, 10)
+  const ranked = unique
+    .map((item) => ({
+      item,
+      score: scoreDirectResult(rankingQuery, item, preferredType),
+    }))
+    .sort((a, b) => b.score - a.score)
+    .map(({ item }) => item);
+
+  const q = normalizeTitle(rankingQuery);
+  const hasTitleMatch = ranked.some((item) => {
+    const t = normalizeTitle(item.title || item.name || "");
+    const o = normalizeTitle(item.original_title || item.original_name || "");
+    return Boolean(q) && (t === q || o === q || t.startsWith(q));
+  });
+
+  return {
+    results: ranked
+      .slice(0, DIRECT_RESULT_LIMIT)
       .map((item) => formatTmdbResult(item, item.media_type as MediaType))
-      .filter((item): item is BasicTmdbResult => item !== null);
+      .filter((item): item is BasicTmdbResult => item !== null),
+    people,
+    hasTitleMatch,
+  };
+}
+
+export async function searchTmdbDirect(
+  query: string
+): Promise<BasicTmdbResult[]> {
+  try {
+    return (await searchTmdbDirectDetailed(query)).results;
   } catch (e) {
     log.error({ err: String(e) }, "Direct Search Failed:");
     throw e;
   }
 }
 
-export async function fetchRecommendPool(
-  languageCode: string,
-  genreIds: number[],
-  mediaType: MediaType,
-  dateGte: string,
-  dateLte: string
-): Promise<BasicTmdbResult[]> {
-  try {
-    // Pipe = OR in TMDB's discover API; comma = AND (requires every listed
-    // genre on the same title at once). Callers here pass several
-    // mood-expanded/related genres meaning "match any of these" — with a
-    // comma join, TMDB was instead asked for titles carrying *all* of them
-    // simultaneously, which is often an empty intersection (e.g. the
-    // "epic adventure" mood expands to Adventure+Action+Fantasy+War, and
-    // very few movies carry all four). This is what made several mood chips
-    // reliably return "No Matches Found" while others, whose genre sets
-    // happened to co-occur more often, appeared to work.
-    const genreParam =
-      genreIds.length > 0 ? `&with_genres=${genreIds.join("|")}` : "";
-    const langParam = languageCode
-      ? `&with_original_language=${languageCode}`
-      : "";
-    const dateField =
-      mediaType === "tv" ? "first_air_date" : "primary_release_date";
-    const gteParam = dateGte ? `&${dateField}.gte=${dateGte}` : "";
-    const lteParam = dateLte ? `&${dateField}.lte=${dateLte}` : "";
+/**
+ * Lightweight typeahead: one /search/multi page, no enrichment. Titles are
+ * ranked like direct search; up to two matching people are appended.
+ */
+export async function fetchSuggestions(query: string): Promise<Suggestion[]> {
+  const data = await fetchTmdb(
+    `https://api.themoviedb.org/3/search/multi?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(query)}&language=en-US&include_adult=false&page=1`
+  );
+  const results = data.results ?? [];
 
-    const url = `https://api.themoviedb.org/3/discover/${mediaType}?api_key=${TMDB_API_KEY}${langParam}${genreParam}${gteParam}${lteParam}&sort_by=popularity.desc&page=1`;
-    log.debug(`[TMDB] Fetching recommend pool: ${url}`);
+  const titles: Suggestion[] = results
+    .filter((item) => item.media_type === "movie" || item.media_type === "tv")
+    .map((item) => ({ item, score: scoreDirectResult(query, item) }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 6)
+    .map(({ item }) => ({
+      kind: "title" as const,
+      id: item.id,
+      media_type: item.media_type as MediaType,
+      title: item.title || item.name || "",
+      year: (item.release_date || item.first_air_date || "").slice(0, 4),
+      poster_path: item.poster_path || null,
+    }));
 
-    // `fetchTmdb` retries transient failures (connection resets, 5xx, 429
-    // with backoff) — a single dropped connection here used to kill the
-    // entire recommend-mode request with no second chance, which is exactly
-    // the kind of flake observed hitting TMDB from this environment.
-    const data = await fetchTmdb(url);
-    if (!data.results) return [];
+  const people: Suggestion[] = results
+    .filter((item) => item.media_type === "person")
+    .map((item) => item as unknown as TmdbPersonResult)
+    .filter((p) => titleSimilarity(query, p.name) >= 0.6)
+    .slice(0, 2)
+    .map((p) => ({
+      kind: "person" as const,
+      id: p.id,
+      name: p.name,
+      profile_path: p.profile_path ?? null,
+      department: p.known_for_department ?? "",
+    }));
 
-    return data.results
-      .slice(0, 20)
-      .map((item) => formatTmdbResult(item, mediaType))
-      .filter((item): item is BasicTmdbResult => item !== null);
-  } catch (e) {
-    log.error({ err: String(e) }, "[TMDB] Recommend Pool Fetch Failed:");
-    return [];
-  }
+  // Six entries total, keeping at least the people that matched.
+  return [...titles.slice(0, 6 - people.length), ...people];
 }
 
+export interface RecommendPoolOptions {
+  mediaType: MediaType;
+  languageCode?: string;
+  /** Any of these genres (OR). */
+  genreIds?: number[];
+  excludeGenreIds?: number[];
+  dateGte?: string;
+  dateLte?: string;
+  /** Any of these TMDB keyword ids (OR). */
+  keywordIds?: number[];
+  maxRuntime?: number | null;
+  providerIds?: number[];
+  watchRegion?: string;
+  /** Popularity pages to fetch (the top-rated list is always one page). */
+  pages?: number;
+}
+
+/** Builds a `/discover` URL for the recommendation pool. Exported for tests. */
+export function buildRecommendPoolUrl(
+  options: RecommendPoolOptions,
+  sort: "popularity.desc" | "vote_average.desc",
+  page: number
+): string {
+  const {
+    mediaType,
+    languageCode,
+    genreIds = [],
+    excludeGenreIds = [],
+    dateGte,
+    dateLte,
+    keywordIds = [],
+    maxRuntime,
+    providerIds = [],
+    watchRegion = "IN",
+  } = options;
+
+  const params = new URLSearchParams({
+    api_key: TMDB_API_KEY,
+    sort_by: sort,
+    include_adult: "false",
+    page: String(page),
+    // Top-rated lists need a higher floor so a 10/10 from five votes cannot
+    // lead the pool; popularity lists only need to skip near-empty entries.
+    "vote_count.gte": String(
+      sort === "vote_average.desc" ? (mediaType === "tv" ? 80 : 200) : 30
+    ),
+  });
+  // Pipe = OR in TMDB's discover API; comma = AND (requires every listed
+  // genre on the same title at once). Callers pass several mood-expanded
+  // genres meaning "any of these" — an AND here was often an empty
+  // intersection and made some mood chips return nothing.
+  if (genreIds.length > 0) params.set("with_genres", genreIds.join("|"));
+  if (excludeGenreIds.length > 0) {
+    params.set("without_genres", excludeGenreIds.join(","));
+  }
+  if (languageCode) params.set("with_original_language", languageCode);
+  const dateField =
+    mediaType === "tv" ? "first_air_date" : "primary_release_date";
+  if (dateGte) params.set(`${dateField}.gte`, dateGte);
+  if (dateLte) params.set(`${dateField}.lte`, dateLte);
+  if (keywordIds.length > 0) params.set("with_keywords", keywordIds.join("|"));
+  if (maxRuntime) params.set("with_runtime.lte", String(maxRuntime));
+  if (providerIds.length > 0) {
+    params.set("with_watch_providers", providerIds.join("|"));
+    params.set("watch_region", watchRegion);
+  }
+
+  return `https://api.themoviedb.org/3/discover/${mediaType}?${params.toString()}`;
+}
+
+/**
+ * Candidate pool for recommendations: popular titles (`pages` pages) and the
+ * best-rated page, interleaved and de-duplicated, so the pool is neither only
+ * blockbusters nor only obscure acclaimed titles.
+ */
+export async function fetchRecommendPool(
+  options: RecommendPoolOptions
+): Promise<BasicTmdbResult[]> {
+  const pages = Math.max(1, Math.min(options.pages ?? 2, 3));
+  const urls = [
+    ...Array.from({ length: pages }, (_, i) =>
+      buildRecommendPoolUrl(options, "popularity.desc", i + 1)
+    ),
+    buildRecommendPoolUrl(options, "vote_average.desc", 1),
+  ];
+  log.debug({ urls: urls.length }, "[TMDB] Fetching recommend pool");
+
+  // `fetchTmdb` retries transient failures; one failed list just shrinks
+  // the pool instead of failing the request.
+  const settled = await Promise.allSettled(urls.map((url) => fetchTmdb(url)));
+  const lists = settled.map((result) =>
+    result.status === "fulfilled"
+      ? (result.value.results ?? [])
+          .map((item) => formatTmdbResult(item, options.mediaType))
+          .filter((item): item is BasicTmdbResult => item !== null)
+      : []
+  );
+  if (settled.every((result) => result.status === "rejected")) {
+    log.error("[TMDB] Recommend pool fetch failed for every list");
+  }
+
+  const popular = lists.slice(0, pages).flat();
+  const topRated = lists[pages] ?? [];
+  const interleaved: BasicTmdbResult[] = [];
+  const longest = Math.max(popular.length, topRated.length);
+  for (let i = 0; i < longest; i++) {
+    // Two popular titles per top-rated one keeps the pool approachable.
+    if (popular[2 * i]) interleaved.push(popular[2 * i]);
+    if (popular[2 * i + 1]) interleaved.push(popular[2 * i + 1]);
+    if (topRated[i]) interleaved.push(topRated[i]);
+  }
+
+  const seen = new Set<number>();
+  return interleaved.filter((item) => {
+    if (seen.has(item.id)) return false;
+    seen.add(item.id);
+    return true;
+  });
+}
+
+/** Resolves free-text plot words to TMDB keyword ids (best effort). */
+export async function resolveKeywordIds(
+  terms: string[],
+  perTerm = 2
+): Promise<number[]> {
+  const lists = await Promise.allSettled(
+    terms.map(async (term) => {
+      const data = (await fetchTmdb(
+        `https://api.themoviedb.org/3/search/keyword?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(term)}&page=1`
+      )) as unknown as { results?: { id: number }[] };
+      return (data.results ?? []).slice(0, perTerm).map((k) => k.id);
+    })
+  );
+  return [
+    ...new Set(
+      lists.flatMap((result) =>
+        result.status === "fulfilled" ? result.value : []
+      )
+    ),
+  ];
+}
 export async function getNativeTmdbRecommendations(
   title: string,
   year: string | undefined,
@@ -465,9 +762,28 @@ export async function getNativeTmdbRecommendations(
   }
 }
 
+export async function fetchTmdbRecommendationsById(
+  id: number,
+  mediaType: MediaType,
+  source: "recommendations" | "similar" = "recommendations"
+): Promise<BasicTmdbResult[]> {
+  try {
+    const data = await fetchTmdb(
+      `https://api.themoviedb.org/3/${mediaType}/${id}/${source}?api_key=${TMDB_API_KEY}&language=en-US&page=1`
+    );
+    return (data.results ?? [])
+      .map((item) => formatTmdbResult(item, mediaType))
+      .filter((item): item is BasicTmdbResult => item !== null);
+  } catch (e) {
+    log.debug({ err: String(e), id, mediaType }, `[TMDB] ${source} failed`);
+    return [];
+  }
+}
+
 export async function enrichWithDeepData(
   items: BasicTmdbResult[],
-  limit: number = 20
+  limit: number = 20,
+  { providers: withProviders = true }: { providers?: boolean } = {}
 ): Promise<EnrichedMedia[]> {
   if (!items || !Array.isArray(items)) return [];
 
@@ -489,18 +805,20 @@ export async function enrichWithDeepData(
       // 24h and it swallows OMDb failures instead of rejecting the item.
       fetchRatings(item.title, year),
       fetchTmdbDetails(item.id, type),
-      fetchWatchProviders(
-        item.id,
-        type,
-        Array.from(
-          new Set(
-            [
-              item.title,
-              (item as any).original_title || (item as any).original_name,
-            ].filter(Boolean)
+      withProviders
+        ? fetchWatchProviders(
+            item.id,
+            type,
+            Array.from(
+              new Set(
+                [
+                  item.title,
+                  (item as any).original_title || (item as any).original_name,
+                ].filter(Boolean)
+              )
+            )
           )
-        )
-      ),
+        : Promise.resolve([] as WatchProvider[]),
     ]);
 
     return {
@@ -513,8 +831,9 @@ export async function enrichWithDeepData(
       rotten_tomatoes: ratings.rt,
       imdb_id: (item as any).imdb_id || ratings.imdbId || null,
       director: details.director,
+      directors: details.directors,
       cast: details.cast,
-      genres: details.genres,
+      genres: details.genres.length > 0 ? details.genres : (item.genres ?? []),
       providers,
       runtime: details.runtime ?? ratings.runtime ?? null,
       number_of_seasons:
@@ -636,6 +955,7 @@ export async function fetchEnrichedData(
     ...searchResult,
     genres: details.genres,
     director: details.director,
+    directors: details.directors,
     cast: details.cast,
     imdb_rating: omdbData.imdb,
     rotten_tomatoes: omdbData.rt,
@@ -723,11 +1043,19 @@ async function fetchTmdbRobust(
   );
 }
 
-/** Levenshtein-distance based similarity, normalized to [0, 1] (1 = identical). Case/punctuation-insensitive. */
-function calculateSimilarity(str1: string, str2: string): number {
+/** Lower-cases and strips accents, so "Am�lie" compares equal to "amelie". */
+function foldAccents(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase();
+}
+
+/** Levenshtein-distance based similarity, normalized to [0, 1] (1 = identical). Case/punctuation/accent-insensitive. */
+export function titleSimilarity(str1: string, str2: string): number {
   if (!str1 || !str2) return 0;
-  const s1 = str1.toLowerCase().replace(/[^a-z0-9]/g, "");
-  const s2 = str2.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const s1 = foldAccents(str1).replace(/[^\p{L}\p{N}]/gu, "");
+  const s2 = foldAccents(str2).replace(/[^\p{L}\p{N}]/gu, "");
   if (s1 === s2) return 1.0;
   if (s1.length === 0 || s2.length === 0) return 0.0;
 
@@ -752,6 +1080,8 @@ function calculateSimilarity(str1: string, str2: string): number {
   const maxLength = Math.max(s1.length, s2.length);
   return (maxLength - distance) / maxLength;
 }
+
+const calculateSimilarity = titleSimilarity;
 
 interface ScoredTmdbResult extends TmdbRawResult {
   _similarityScore: number;
@@ -1010,17 +1340,32 @@ function parseTmdbDetails(
 ): TmdbDetails {
   const genres = data.genres ? data.genres.map((g) => g.name).slice(0, 3) : [];
 
+  const directors: PersonRef[] = [];
+  const seenDirectors = new Set<number>();
+  const addDirector = (p: { id?: number; name: string }) => {
+    if (typeof p.id !== "number" || seenDirectors.has(p.id)) return;
+    seenDirectors.add(p.id);
+    directors.push({ id: p.id, name: p.name });
+  };
+
   let director = "Unknown";
   if (mediaType === "movie") {
-    const d = data.credits?.crew?.find((p) => p.job === "Director");
-    if (d) director = d.name;
+    // Every credited director, so co-directed films link to both people.
+    const crew = (data.credits?.crew ?? []).filter((p) => p.job === "Director");
+    crew.forEach(addDirector);
+    const names = Array.from(new Set(crew.map((p) => p.name)));
+    if (names.length > 0) director = names.join(", ");
   } else if (data.created_by && data.created_by.length > 0) {
+    data.created_by.forEach(addDirector);
     director = data.created_by.map((c) => c.name).join(", ");
   } else {
     const exec = data.credits?.crew?.find(
       (p) => p.job === "Executive Producer"
     );
-    if (exec) director = exec.name;
+    if (exec) {
+      director = exec.name;
+      addDirector(exec);
+    }
   }
 
   const cast = data.credits?.cast?.slice(0, castLimit).map((c) => c.name) ?? [];
@@ -1053,7 +1398,7 @@ function parseTmdbDetails(
     }
   }
 
-  return { genres, director, cast, runtime, number_of_seasons };
+  return { genres, director, directors, cast, runtime, number_of_seasons };
 }
 
 /**
@@ -1115,6 +1460,7 @@ async function fetchTmdbDetails(
   return {
     genres: [],
     director: "Unknown",
+    directors: [],
     cast: [],
     runtime: null,
     number_of_seasons: null,
@@ -1233,9 +1579,12 @@ export async function fetchFullDetailsById(
     overview: data.overview ?? "",
     poster_path: data.poster_path ?? null,
     vote_average: data.vote_average ?? 0,
+    vote_count: data.vote_count ?? 0,
+    backdrop_path: data.backdrop_path ?? null,
     original_language: data.original_language || "",
     genres: details.genres,
     director: details.director,
+    directors: details.directors,
     cast: details.cast,
     providers,
     imdb_rating: ratings.imdb,
@@ -1416,5 +1765,10 @@ function formatTmdbResult(
     vote_average: result.vote_average || 0,
     media_type: mediaType,
     original_language: result.original_language || "",
+    genres: result.genre_ids
+      ? result.genre_ids.map((id) => GENRE_MAP[id]).filter(Boolean)
+      : [],
+    vote_count: result.vote_count ?? 0,
+    backdrop_path: result.backdrop_path ?? null,
   };
 }

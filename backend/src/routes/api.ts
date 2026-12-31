@@ -1,6 +1,7 @@
 import express, { Router } from "express";
 import {
   getTrendingAll,
+  getTrendingAnime,
   getTrendingIndian,
   getTrendingPlatform,
 } from "../controllers/trendingController.js";
@@ -8,6 +9,7 @@ import {
   findMovies,
   directSearch,
   getSimilar,
+  getSuggestions,
   getMediaById,
   getMediaDetails,
   getMediaExtras,
@@ -18,10 +20,22 @@ import {
   postUserEvent,
 } from "../controllers/personalizationController.js";
 import { rateLimit } from "../middleware/rateLimit.js";
+import {
+  getGenreBrowse,
+  getPersonById,
+  getPersonLookup,
+} from "../controllers/browseController.js";
 import { requireUser } from "../middleware/auth.js";
 import {
   validateBody,
   validateParams,
+  validateQuery,
+  browseQuerySchema,
+  genreSlugParamsSchema,
+  personLookupQuerySchema,
+  personParamsSchema,
+  personQuerySchema,
+  suggestQuerySchema,
   findMoviesSchema,
   directSearchSchema,
   getSimilarSchema,
@@ -33,7 +47,11 @@ import {
   trendingPlatformParamsSchema,
   webVitalsSchema,
 } from "../middleware/validate.js";
-import { RATE_LIMIT_AI_PER_HOUR, RATE_LIMIT_TMDB_PER_HOUR } from "../config.js";
+import {
+  RATE_LIMIT_AI_PER_HOUR,
+  RATE_LIMIT_SUGGEST_PER_HOUR,
+  RATE_LIMIT_TMDB_PER_HOUR,
+} from "../config.js";
 import { logger } from "../utils/logger.js";
 
 const router: Router = express.Router();
@@ -59,15 +77,47 @@ const tmdbLimiter = rateLimit({
   message: "Too many lookups this hour. Please try again shortly.",
 });
 
+/** Typeahead fires on every pause in typing, so it gets a larger bucket. */
+const suggestLimiter = rateLimit({
+  name: "suggest",
+  capacity: RATE_LIMIT_SUGGEST_PER_HOUR,
+  windowSeconds: 3_600,
+  message: "Too many suggestions requested. Please try again shortly.",
+});
+
 // ─── Trending ───────────────────────────────────────────────────────────────
 router.get("/trending/all", tmdbLimiter, getTrendingAll);
 router.get("/trending/global", tmdbLimiter, getTrendingAll);
 router.get("/trending/indian", tmdbLimiter, getTrendingIndian);
+router.get("/trending/anime", tmdbLimiter, getTrendingAnime);
 router.get(
   "/trending/platform/:platform",
   tmdbLimiter,
   validateParams(trendingPlatformParamsSchema),
   getTrendingPlatform
+);
+
+// ─── Browse & People ────────────────────────────────────────────────────────
+router.get(
+  "/browse/genre/:slug",
+  tmdbLimiter,
+  validateParams(genreSlugParamsSchema),
+  validateQuery(browseQuerySchema),
+  getGenreBrowse
+);
+// `lookup` must be declared before `:id` or Express would treat it as an id.
+router.get(
+  "/person/lookup",
+  tmdbLimiter,
+  validateQuery(personLookupQuerySchema),
+  getPersonLookup
+);
+router.get(
+  "/person/:id",
+  tmdbLimiter,
+  validateParams(personParamsSchema),
+  validateQuery(personQuerySchema),
+  getPersonById
 );
 
 // ─── Media ──────────────────────────────────────────────────────────────────
@@ -92,6 +142,12 @@ router.post(
   tmdbLimiter,
   validateBody(directSearchSchema),
   directSearch
+);
+router.get(
+  "/suggest",
+  suggestLimiter,
+  validateQuery(suggestQuerySchema),
+  getSuggestions
 );
 router.post(
   "/get-similar",

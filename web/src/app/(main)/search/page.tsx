@@ -1,17 +1,19 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import Image from "next/image";
-import { findMovies } from "@/lib/server-api";
+import { directSearchWithPeople, findMovies } from "@/lib/server-api";
 import { SearchMode, isSearchMode } from "@cineblaze/shared";
 import { sanitizeMediaList } from "@/lib/sanitize";
 import SearchBar from "@/components/search/SearchBar";
 import SearchRefinements from "@/components/search/SearchRefinements";
+import PeopleStrip from "@/components/search/PeopleStrip";
+import AiSearchProgress from "@/components/search/AiSearchProgress";
 import MediaCard from "@/components/media/MediaCard";
 import { MediaGridSkeleton } from "@/components/ui/Skeleton";
 import { EmptyResults, FailedToLoad } from "@/components/ui/StatePanels";
 import Label from "@/components/ui/Label";
 import Figure from "@/components/ui/Figure";
-import type { SanitizedMedia } from "@cineblaze/shared";
+import type { PersonSummary, SanitizedMedia } from "@cineblaze/shared";
 
 function parseRefinements(param: string | string[] | undefined): string[] {
   const values = Array.isArray(param) ? param : param ? [param] : [];
@@ -87,20 +89,46 @@ async function SearchResults({
   mode: SearchMode;
   refinements: string[];
 }) {
-  const result = await findMovies(effectiveQuery, mode);
+  let movies: Parameters<typeof sanitizeMediaList>[0];
+  let people: PersonSummary[] = [];
 
-  if (result.status === "failed") {
-    return <FailedToLoad what="those results" reason={result.reason} />;
+  if (mode === "direct") {
+    const result = await directSearchWithPeople(effectiveQuery);
+    if (result.status === "failed") {
+      return <FailedToLoad what="those results" reason={result.reason} />;
+    }
+    if (result.status === "empty") return <EmptyResults query={query} />;
+    movies = result.data.movies;
+    people = result.data.people;
+  } else {
+    const result = await findMovies(effectiveQuery, mode);
+    if (result.status === "failed") {
+      return <FailedToLoad what="those results" reason={result.reason} />;
+    }
+    if (result.status === "empty") return <EmptyResults query={query} />;
+    movies = result.data;
   }
 
-  if (result.status === "empty") {
-    return <EmptyResults query={query} />;
-  }
-
-  const items = sanitizeMediaList(result.data);
+  const items = sanitizeMediaList(movies);
+  const best = items.filter((item) => item.match_kind !== "related");
+  const related = items.filter((item) => item.match_kind === "related");
+  const renderGrid = (list: SanitizedMedia[], offset = 0) => (
+    <div className="grid grid-cols-2 gap-4 md:grid-cols-3 md:gap-6 lg:grid-cols-4 xl:grid-cols-5">
+      {list.map((item, index) => (
+        <MediaCard
+          key={`${item.media_type}-${item.id}`}
+          item={item}
+          priority={offset + index < 5}
+          searchQuery={query}
+          attributionTags={buildAttributionTags(item, mode, query, refinements)}
+        />
+      ))}
+    </div>
+  );
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
+      <PeopleStrip people={people} />
       <div className="flex items-baseline justify-between border-b border-rule pb-2">
         <p className="font-body text-sm text-muted">
           <Figure
@@ -125,22 +153,36 @@ async function SearchResults({
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-3 md:gap-6 lg:grid-cols-4 xl:grid-cols-5">
-        {items.map((item, index) => (
-          <MediaCard
-            key={`${item.media_type}-${item.id}`}
-            item={item}
-            priority={index < 5}
-            searchQuery={query}
-            attributionTags={buildAttributionTags(
-              item,
-              mode,
-              query,
-              refinements
-            )}
-          />
-        ))}
-      </div>
+      {related.length > 0 && best.length > 0 ? (
+        <>
+          <section aria-labelledby="best-matches" className="space-y-4">
+            <h2
+              id="best-matches"
+              className="font-display text-lg font-medium text-ink"
+            >
+              Best matches{" "}
+              <span className="font-body text-sm font-normal text-muted">
+                {best.length}
+              </span>
+            </h2>
+            {renderGrid(best)}
+          </section>
+          <section aria-labelledby="related-matches" className="space-y-4">
+            <h2
+              id="related-matches"
+              className="font-display text-lg font-medium text-ink"
+            >
+              You may also mean{" "}
+              <span className="font-body text-sm font-normal text-muted">
+                {related.length}
+              </span>
+            </h2>
+            {renderGrid(related, best.length)}
+          </section>
+        </>
+      ) : (
+        renderGrid(items)
+      )}
     </div>
   );
 }
@@ -191,12 +233,7 @@ export default async function SearchPage(props: PageProps<"/search">) {
             key={`${mode}:${query}:${refinements.join("|")}`}
             fallback={
               <div className="space-y-4">
-                {mode === "ai" && (
-                  <p className="font-body text-xs text-muted">
-                    Searching neural embeddings and generating matches
-                    (typically ~15–30s on uncached queries)…
-                  </p>
-                )}
+                {mode === "ai" && <AiSearchProgress />}
                 <MediaGridSkeleton count={10} />
               </div>
             }

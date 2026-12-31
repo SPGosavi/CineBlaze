@@ -164,6 +164,7 @@ export function useWatchlist(user: User | null): WatchlistState {
         media_type: item.media_type,
         genres: item.genres ?? [],
         director: item.director || "Unknown",
+        directors: item.directors ?? [],
         cast: item.cast ?? [],
         overview: item.overview ?? "",
         vote_average: item.vote_average ?? 0,

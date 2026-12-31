@@ -3,6 +3,7 @@ import { CacheKeys } from "../cache/index.js";
 import { PROVIDERS } from "../config.js";
 import {
   loadTrendingAll,
+  loadTrendingAnime,
   loadTrendingIndian,
   loadTrendingPlatform,
 } from "../controllers/trendingController.js";
@@ -31,6 +32,7 @@ export async function refreshTrending(): Promise<void> {
   const shelves: { key: string; load: () => Promise<EnrichedMedia[]> }[] = [
     { key: CacheKeys.trending("all"), load: loadTrendingAll },
     { key: CacheKeys.trending("indian"), load: loadTrendingIndian },
+    { key: CacheKeys.trending("anime"), load: loadTrendingAnime },
     ...Object.entries(PROVIDERS).map(([platform, providerId]) => ({
       key: CacheKeys.trending(platform),
       load: () => loadTrendingPlatform(providerId),
@@ -71,6 +73,7 @@ export async function warmDetailCache(): Promise<void> {
   const shelfKeys = [
     CacheKeys.trending("all"),
     CacheKeys.trending("indian"),
+    CacheKeys.trending("anime"),
     ...Object.keys(PROVIDERS).map((platform) => CacheKeys.trending(platform)),
   ];
 

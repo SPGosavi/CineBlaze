@@ -234,5 +234,88 @@ describe("sanitize utilities", () => {
       expect(sanitizeMedia(null)).toBeNull();
       expect(sanitizeMedia({ title: "No ID" })).toBeNull();
     });
+
+    it("keeps valid director refs and drops malformed ones", () => {
+      const sanitized = sanitizeMedia({
+        id: 1,
+        title: "Inception",
+        directors: [
+          { id: 525, name: "Christopher Nolan" },
+          { name: "No id" },
+          "string",
+        ],
+      });
+      expect(sanitized?.directors).toEqual([
+        { id: 525, name: "Christopher Nolan" },
+      ]);
+      expect(sanitizeMedia({ id: 2 })?.directors).toEqual([]);
+    });
+
+    it("passes through search/theatre flags and drops unknown match kinds", () => {
+      const sanitized = sanitizeMedia({
+        id: 3,
+        title: "X",
+        in_theaters: true,
+        match_reason: "Matches the dream heist",
+        match_kind: "exact",
+        backdrop_path: "/b.jpg",
+        vote_count: 120,
+      });
+      expect(sanitized?.in_theaters).toBe(true);
+      expect(sanitized?.match_reason).toBe("Matches the dream heist");
+      expect(sanitized?.match_kind).toBe("exact");
+      expect(sanitized?.backdrop_path).toBe("/b.jpg");
+      expect(sanitized?.vote_count).toBe(120);
+
+      const bad = sanitizeMedia({ id: 4, match_kind: "fuzzy" });
+      expect(bad?.match_kind).toBeUndefined();
+      expect(bad?.in_theaters).toBeUndefined();
+    });
+  });
+
+  describe("isInTheatres with an API flag", () => {
+    const now = new Date("2026-11-22T12:00:00Z").getTime();
+
+    it("trusts in_theaters=false over a recent release date", () => {
+      expect(
+        isInTheatres(
+          {
+            media_type: "movie",
+            release_date: "2026-11-15",
+            providers: [],
+            in_theaters: false,
+          },
+          now
+        )
+      ).toBe(false);
+    });
+
+    it("trusts in_theaters=true even when streaming exists", () => {
+      expect(
+        isInTheatres(
+          {
+            media_type: "movie",
+            release_date: "2026-08-01",
+            providers: [{ name: "Netflix", logo: "", type: "flatrate" }],
+            in_theaters: true,
+          },
+          now
+        )
+      ).toBe(true);
+    });
+
+    it("never marks TV", () => {
+      expect(
+        isInTheatres(
+          {
+            media_type: "tv",
+            release_date: "2026-11-15",
+            providers: [],
+            in_theaters: true,
+          },
+          now
+        )
+      ).toBe(false);
+    });
   });
 });

@@ -1,4 +1,5 @@
 import type { MetadataRoute } from "next";
+import { GENRES } from "@cineblaze/shared";
 import { getTrending } from "@/lib/server-api";
 import { SITE_URL } from "@/lib/constants";
 
@@ -30,9 +31,18 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     },
   ];
 
+  // Genre pages are a fixed set, so they are always listed.
+  const genreRoutes: MetadataRoute.Sitemap = GENRES.map((genre) => ({
+    url: `${SITE_URL}/genre/${genre.slug}`,
+    lastModified: new Date(),
+    changeFrequency: "weekly",
+    priority: 0.6,
+  }));
+
   const shelves = await Promise.all([
     getTrending("all"),
     getTrending("indian"),
+    getTrending("anime"),
     getTrending("netflix"),
     getTrending("prime"),
   ]);
@@ -57,5 +67,5 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     }
   }
 
-  return [...staticRoutes, ...titleRoutes];
+  return [...staticRoutes, ...genreRoutes, ...titleRoutes];
 }

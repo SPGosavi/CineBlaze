@@ -1,3 +1,5 @@
+import Link from "next/link";
+import { ChevronRight } from "lucide-react";
 import type { SanitizedMedia } from "@cineblaze/shared";
 import HorizontalScroll from "@/components/ui/HorizontalScroll";
 import PosterTile from "@/components/media/PosterTile";
@@ -9,6 +11,10 @@ export interface ShelfProps {
   /** Marks the first few posters as priority — used on the top shelf only. */
   priority?: boolean;
   density?: "spacious" | "compact";
+  /** Optional "See all" destination. */
+  href?: string;
+  /** Extra control in the header, e.g. a "Clear" button. */
+  action?: React.ReactNode;
 }
 
 /**
@@ -19,6 +25,8 @@ export default function Shelf({
   items,
   priority = false,
   density = "compact",
+  href,
+  action,
 }: ShelfProps) {
   return (
     <section className="space-y-4">
@@ -28,6 +36,17 @@ export default function Shelf({
         <Label size="xs" className="ml-auto">
           {items.length} titles
         </Label>
+        {action}
+        {href && (
+          <Link
+            href={href}
+            className="inline-flex min-h-[32px] items-center gap-0.5 rounded-full px-2 font-body text-xs font-medium text-ink-2 transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2"
+          >
+            See all
+            <span className="sr-only"> {title.toLowerCase()}</span>
+            <ChevronRight size={14} aria-hidden="true" />
+          </Link>
+        )}
       </div>
 
       <HorizontalScroll>

@@ -31,9 +31,15 @@ import { getLanguageName } from "@/lib/language";
 import {
   PLACEHOLDER_IMAGE,
   SITE_NAME,
+  TMDB_BACKDROP_BASE_URL,
   TMDB_IMAGE_BASE_URL,
   TMDB_LOGO_BASE_URL,
 } from "@/lib/constants";
+import Link from "next/link";
+import { genreSlugFromName } from "@cineblaze/shared";
+import GenreChips from "@/components/media/GenreChips";
+import PersonLinks from "@/components/media/PersonLinks";
+import { TrackRecentlyViewed } from "@/components/media/RecentlyViewed";
 import Poster from "@/components/ui/Poster";
 import Frame from "@/components/ui/Frame";
 import Rating from "@/components/ui/Rating";
@@ -193,6 +199,18 @@ export default async function MediaDetailPage(
 
   const inTheatres = isInTheatres(item);
   const isUpcoming = isUpcomingMovie(item);
+
+  // Language links to the title's first genre filtered to that language.
+  const primaryGenre = item.genres
+    .map((name) => genreSlugFromName(name))
+    .find((slug): slug is string => Boolean(slug));
+  const languageHref =
+    primaryGenre && /^[a-z]{2}$/.test(item.original_language)
+      ? `/genre/${primaryGenre}?${new URLSearchParams({
+          type: item.media_type,
+          lang: item.original_language,
+        }).toString()}`
+      : null;
   const flatrateProviders = item.providers.filter(
     (p) => p.type === "flatrate" || !p.type
   );
@@ -226,7 +244,24 @@ export default async function MediaDetailPage(
           <div className="absolute inset-0 bg-gradient-to-b from-paper/30 via-paper/60 to-paper" />
         </div>
       )}
+      {item.backdrop_path && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-8 -inset-x-8 -z-10 hidden h-[520px] overflow-hidden md:block [mask-image:linear-gradient(to_bottom,black_40%,transparent_100%)] [-webkit-mask-image:linear-gradient(to_bottom,black_40%,transparent_100%)]"
+        >
+          <Image
+            src={`${TMDB_BACKDROP_BASE_URL}${item.backdrop_path}`}
+            alt=""
+            fill
+            sizes="100vw"
+            unoptimized
+            className="object-cover opacity-20"
+          />
+          <div className="absolute inset-0 bg-gradient-to-r from-paper via-paper/70 to-paper/40" />
+        </div>
+      )}
       <StructuredData item={item} />
+      <TrackRecentlyViewed item={item} />
 
       {/* Editorial Top Presentation: Poster in Frame beside Header */}
       <div className="grid gap-8 md:grid-cols-[minmax(0,280px)_1fr] items-start">
@@ -301,25 +336,21 @@ export default async function MediaDetailPage(
 
           {/* Genres */}
           {item.genres.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2">
-              {item.genres.map((genre) => (
-                <span
-                  key={genre}
-                  className="rounded-full border border-rule bg-paper-2 px-3 py-1 text-xs font-medium text-ink/90"
-                >
-                  {genre}
-                </span>
-              ))}
-            </div>
+            <GenreChips genres={item.genres} mediaType={item.media_type} />
           )}
 
-          {/* Director & Language */}
+          {/* Director / Creator & Language */}
           {(item.director !== "Unknown" || language) && (
             <p className="text-sm font-body text-muted max-w-[48ch]">
               {item.director !== "Unknown" && (
                 <>
-                  Directed by{" "}
-                  <span className="font-medium text-ink">{item.director}</span>
+                  {isTv ? "Created by" : "Directed by"}{" "}
+                  <PersonLinks
+                    people={item.directors}
+                    fallbackNames={item.director}
+                    role="directing"
+                    className="font-medium text-ink"
+                  />
                 </>
               )}
               {item.director !== "Unknown" && language && (
@@ -327,7 +358,16 @@ export default async function MediaDetailPage(
                   ·
                 </span>
               )}
-              {language && <span>{language}</span>}
+              {language && languageHref ? (
+                <Link
+                  href={languageHref}
+                  className="rounded underline-offset-2 transition-colors hover:text-accent hover:underline focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2"
+                >
+                  {language}
+                </Link>
+              ) : (
+                language && <span>{language}</span>
+              )}
             </p>
           )}
 

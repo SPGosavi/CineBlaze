@@ -15,16 +15,43 @@ import {
   getNativeTmdbRecommendations,
   enrichWithDeepData,
   searchTmdbDirect,
+  searchTmdbDirectDetailed,
+  fetchSuggestions,
   fetchWatchProviders,
   fetchRecommendPool,
+  fetchTmdbRecommendationsById,
+  resolveKeywordIds,
+  type RecommendPoolOptions,
+  splitTrailingYear,
+  titleSimilarity,
 } from "../services/tmdbService.js";
+import {
+  pickRelatedCandidates,
+  rankAiMatches,
+  type AiMatch,
+  type RankingConstraints,
+} from "../services/aiRanking.js";
+import { getPerson } from "../services/personService.js";
 import {
   indexMediaEmbeddings,
   semanticSearchByQuery,
 } from "../services/embeddingService.js";
 import { applyClickFeedbackPriors } from "../services/rankingService.js";
+import {
+  getNowPlayingMovieIds,
+  markInTheaters,
+} from "../services/theatricalService.js";
 import { getLanguageCodes, getGenreIds } from "../utils/languageMap.js";
-import { splitRefinementQuery } from "../utils/queryParser.js";
+import {
+  extractContentTokens,
+  splitRefinementQuery,
+} from "../utils/queryParser.js";
+import {
+  diversify,
+  getNativeSimilarById,
+  lexicalPreRank,
+} from "../services/recommendService.js";
+import { eraToDateRange } from "../utils/queryConstraints.js";
 import { directSearchSchema } from "../middleware/validate.js";
 import {
   MediaDetailsRequest,
@@ -32,6 +59,7 @@ import {
   GetSimilarRequest,
   MediaExtrasRequest,
   AiSuggestion,
+  BasicTmdbResult,
   StructuredParams,
   MoviesResponse,
   SimilarResponse,
@@ -39,8 +67,11 @@ import {
   MediaType,
   DirectSearchRequest,
   SearchSelectionRequest,
+  PersonRole,
+  PersonSummary,
+  SuggestResponse,
 } from "../types/index.js";
-import { AI_SIMILAR_ENABLED } from "../config.js";
+import { AI_SIMILAR_ENABLED, PROVIDERS } from "../config.js";
 import { childLogger } from "../utils/logger.js";
 import {
   recordSearch,
@@ -49,6 +80,24 @@ import {
 } from "../db/repositories.js";
 
 const log = childLogger("search");
+
+/** AI answers shorter than this are topped up with related titles. */
+const AI_MIN_RESULTS = 6;
+/** Pool items the recommend LLM gets to choose from. */
+const RECOMMEND_SHORTLIST = 30;
+const RECOMMEND_RESULTS = 12;
+
+function dedupeMedia<T extends { id: number; media_type: string }>(
+  items: T[]
+): T[] {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    const key = `${item.media_type}:${item.id}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
 
 const MOOD_TO_GENRES: Record<string, string[]> = {
   "dark-mysterious": ["Thriller", "Mystery", "Crime"],
@@ -77,6 +126,19 @@ function mergeMoodGenres(
     }
   }
   return output;
+}
+
+/**
+ * Adds the now-playing flag at read time rather than storing it, so a cached
+ * detail payload never carries a stale "in theatres" badge longer than the
+ * now-playing list itself.
+ */
+async function withTheatricalStatus(
+  item: EnrichedMedia
+): Promise<EnrichedMedia> {
+  if (item.media_type !== "movie") return item;
+  const nowPlaying = await getNowPlayingMovieIds();
+  return markInTheaters([item], nowPlaying)[0];
 }
 
 /**
@@ -111,7 +173,7 @@ export const getMediaById = async (
   const cacheKey = CacheKeys.details(mediaType, numericId);
   const cached = await cache.get<EnrichedMedia>(cacheKey);
   if (cached) {
-    res.json(cached);
+    res.json(await withTheatricalStatus(cached));
     return;
   }
 
@@ -140,7 +202,7 @@ export const getMediaById = async (
       });
     }
 
-    res.json(data);
+    res.json(await withTheatricalStatus(data));
   } catch (e) {
     log.error({ err: String(e) }, "[Media] Detail fetch error:");
     res.status(500).json({ error: "Failed to fetch details" });
@@ -201,34 +263,15 @@ export const getMediaDetails = async (
  *  2. It's longer than 4 words — real movie/show titles are almost always short;
  *     anything longer is more likely a sentence describing the plot.
  */
-function isLikelyTitleQuery(query: string): boolean {
+/** Words that make a short query read like a plot, matched as whole words. */
+const PLOT_WORD_PATTERN =
+  /\b(?:about|story|where|who|man|woman|boy|girl|based on|set in|finds|journey|controlling|kills|loves|escapes|seeks|discovers)\b/i;
+
+export function isLikelyTitleQuery(query: string): boolean {
   if (!query) return false;
 
   const q = query.toLowerCase().trim();
-
-  // Plot-style indicators (verbs, conjunctions, pronouns)
-  const plotKeywords = [
-    "about",
-    "story",
-    "where",
-    "who",
-    "man",
-    "woman",
-    "boy",
-    "girl",
-    "based on",
-    "set in",
-    "finds",
-    "journey",
-    "controlling",
-    "kills",
-    "loves",
-    "escapes",
-    "seeks",
-    "discovers",
-  ];
-
-  if (plotKeywords.some((k) => q.includes(k))) return false;
+  if (PLOT_WORD_PATTERN.test(q)) return false;
 
   // Too long or has too many spaces → likely a description
   const words = q.split(/\s+/);
@@ -238,6 +281,28 @@ function isLikelyTitleQuery(query: string): boolean {
   return true;
 }
 
+/** Queries this short are worth one TMDB lookup to check for a title. */
+const TITLE_PROBE_MAX_WORDS = 5;
+/** A probe hit this close to the query is treated as a title search. */
+const TITLE_PROBE_MIN_SIMILARITY = 0.85;
+/** Below this, a heuristic title match is noise for a 3+ word query. */
+const TITLE_FAST_PATH_MIN_SIMILARITY = 0.6;
+
+/** Best title similarity among the top few direct-search hits. */
+function bestTitleSimilarity(
+  query: string,
+  results: BasicTmdbResult[]
+): number {
+  const cleaned = splitTrailingYear(
+    query.replace(/\b(?:movies?|films?|shows?|series)\b/gi, " ")
+  ).text;
+  return results
+    .slice(0, 3)
+    .reduce(
+      (best, item) => Math.max(best, titleSimilarity(cleaned, item.title)),
+      0
+    );
+}
 /**
  * Detects generic browsing-style queries that are too vague for AI
  * and would be better served by direct TMDB search.
@@ -250,7 +315,7 @@ function isLikelyTitleQuery(query: string): boolean {
  *  - "shah rukh khan films"
  *  - "recent thriller movies"
  */
-function isGenericBrowsingQuery(query: string): boolean {
+export function isGenericBrowsingQuery(query: string): boolean {
   if (!query) return false;
   const q = query.toLowerCase().trim();
 
@@ -278,7 +343,7 @@ function isGenericBrowsingQuery(query: string): boolean {
       "kills",
       "loves",
     ];
-    if (!plotWords.some((pw) => prefix.includes(pw))) {
+    if (!plotWords.some((pw) => new RegExp(`\\b${pw}\\b`).test(prefix))) {
       log.debug(
         `[Search] Detected generic browsing query (suffix pattern): "${q}"`
       );
@@ -290,7 +355,7 @@ function isGenericBrowsingQuery(query: string): boolean {
     const match = q.match(genericPrefixPattern);
     const middle = match![2];
     const plotWords = ["about", "where", "who", "story", "based on", "set in"];
-    if (!plotWords.some((pw) => middle.includes(pw))) {
+    if (!plotWords.some((pw) => new RegExp(`\\b${pw}\\b`).test(middle))) {
       log.debug(
         `[Search] Detected generic browsing query (prefix pattern): "${q}"`
       );
@@ -361,12 +426,45 @@ export const directSearch = async (
   }
 
   const startedAt = Date.now();
-  const directResults = await searchTmdbDirect(query);
-  const enriched = await enrichWithDeepData(directResults);
+  const detailed = await searchTmdbDirectDetailed(query);
+  let titles = detailed.results;
+  const topPerson = detailed.people[0];
+
+  // "christopher nolan" names a person, not a title: show their work rather
+  // than the handful of titles that happen to share words with the name.
+  if (topPerson && topPerson.similarity >= 0.9 && !detailed.hasTitleMatch) {
+    try {
+      const role = DEPARTMENT_ROLE[topPerson.department] ?? undefined;
+      const person = await getPerson(topPerson.id, role);
+      if (person && person.filmography.length > 0) {
+        titles = [...person.filmography]
+          .filter((entry) => entry.release_date)
+          .sort((a, b) => b.popularity - a.popularity)
+          .slice(0, 20);
+      }
+    } catch (error) {
+      log.debug(
+        { err: String(error) },
+        "Person filmography fill failed; keeping title results"
+      );
+    }
+  }
+
+  const enriched = await enrichWithDeepData(titles, 10);
+  const people: PersonSummary[] = detailed.people.map(
+    ({ id, name, profile_path, department, known_for }) => ({
+      id,
+      name,
+      profile_path,
+      department,
+      known_for,
+    })
+  );
+  const response: MoviesResponse = { movies: enriched, people };
 
   // Avoid caching empty results so transient misses do not stick across retries.
   if (enriched.length > 0) {
-    await cache.set(cacheKey, { movies: enriched }, 3600);
+    await cache.set(cacheKey, response, 3600);
   }
 
   void recordSearch({
@@ -378,7 +476,33 @@ export const directSearch = async (
   });
 
   res.setHeader("X-Resolved-By", "title");
-  res.json({ movies: enriched });
+  res.json(response);
+};
+
+const DEPARTMENT_ROLE: Record<string, PersonRole> = {
+  Directing: "directing",
+  Acting: "acting",
+  Writing: "writing",
+  Production: "producing",
+};
+
+/** `GET /api/suggest?q=` — typeahead for the "Find a title" box. */
+export const getSuggestions = async (
+  _req: Request,
+  res: Response
+): Promise<void> => {
+  const { q } = res.locals.query as { q: string };
+  try {
+    const { value } = await cache.remember<SuggestResponse>(
+      CacheKeys.suggest(q),
+      3600,
+      async () => ({ suggestions: await fetchSuggestions(q) })
+    );
+    res.json(value);
+  } catch (error) {
+    log.debug({ err: String(error) }, "Suggestions failed");
+    res.json({ suggestions: [] } satisfies SuggestResponse);
+  }
 };
 
 export const submitSearchSelection = async (
@@ -479,9 +603,34 @@ export const findMovies = async (
 
     let aiResults: AiSuggestion[] = [];
     const { baseQuery, refinements } = splitRefinementQuery(description);
-    const isTitle = refinements.length === 0 && isLikelyTitleQuery(description);
     const isGeneric =
       refinements.length === 0 && isGenericBrowsingQuery(description);
+    const wordCount = baseQuery.split(/\s+/).filter(Boolean).length;
+    let isTitle = refinements.length === 0 && isLikelyTitleQuery(description);
+    let titleResults: BasicTmdbResult[] | null = null;
+
+    // Title probe: "Iron Man", "Gone Girl" or "Who Am I" contain plot words
+    // but are titles. One cheap TMDB lookup settles it before an LLM call.
+    if (
+      mode !== "recommend" &&
+      refinements.length === 0 &&
+      !isTitle &&
+      !isGeneric &&
+      wordCount <= TITLE_PROBE_MAX_WORDS
+    ) {
+      try {
+        titleResults = await searchTmdbDirect(description);
+        if (
+          bestTitleSimilarity(description, titleResults) >=
+          TITLE_PROBE_MIN_SIMILARITY
+        ) {
+          log.debug(`[Search] Title probe matched "${description}".`);
+          isTitle = true;
+        }
+      } catch (error) {
+        log.debug({ err: String(error) }, "[Search] Title probe failed");
+      }
+    }
 
     const trySemanticFallback = async (
       query: string,
@@ -526,33 +675,50 @@ export const findMovies = async (
       }
 
       if (structuredParams) {
-        let dateGte = "";
-        let dateLte = "";
-        if (structuredParams.era) {
-          const eraMatch = structuredParams.era.match(/(\d{4})s?/);
-          if (eraMatch) {
-            const year = parseInt(eraMatch[1], 10);
-            dateGte = `${year}-01-01`;
-            dateLte = `${year + 9}-12-31`;
-          }
-        }
-
+        const eraRange = eraToDateRange(structuredParams.era);
         const languageCodes = getLanguageCodes(structuredParams.language);
-        const languageCode = languageCodes[0] || "";
         const moodAwareGenres = mergeMoodGenres(
           structuredParams.genres,
           structuredParams.mood_tags
         );
-        const genreIds = getGenreIds(moodAwareGenres);
-        const preferredType = structuredParams.media_types[0] || "movie";
-
-        let discoverResults = await fetchRecommendPool(
-          languageCode,
-          genreIds,
-          preferredType,
-          dateGte,
-          dateLte
+        const excludeGenreIds = getGenreIds(
+          structuredParams.exclude_genres ?? []
         );
+        const genreIds = getGenreIds(moodAwareGenres).filter(
+          (id) => !excludeGenreIds.includes(id)
+        );
+        const providerIds = (structuredParams.providers ?? [])
+          .map((key) => PROVIDERS[key as keyof typeof PROVIDERS])
+          .filter((id): id is number => typeof id === "number");
+
+        const baseOptions: RecommendPoolOptions = {
+          mediaType: structuredParams.media_types[0] || "movie",
+          languageCode: languageCodes[0] || "",
+          genreIds,
+          excludeGenreIds,
+          dateGte: eraRange?.gte,
+          dateLte: eraRange?.lte,
+          maxRuntime: structuredParams.max_runtime ?? null,
+          providerIds,
+        };
+
+        // Plot words become TMDB keywords for a second, more specific pool
+        // that is merged in front of the general one.
+        const keywordTerms = structuredParams.plot_keywords
+          ? extractContentTokens(structuredParams.plot_keywords, 3)
+          : [];
+        const keywordIds =
+          keywordTerms.length > 0
+            ? (await resolveKeywordIds(keywordTerms)).slice(0, 4)
+            : [];
+
+        const [keywordPool, generalPool] = await Promise.all([
+          keywordIds.length > 0
+            ? fetchRecommendPool({ ...baseOptions, keywordIds, pages: 1 })
+            : Promise.resolve([]),
+          fetchRecommendPool(baseOptions),
+        ]);
+        let discoverResults = dedupeMedia([...keywordPool, ...generalPool]);
 
         // A narrow genre/language/era combination (common for mood-driven
         // queries, which often stack 3-5 mapped genre ids) can legitimately
@@ -562,13 +728,11 @@ export const findMovies = async (
         // a vibe query ("epic adventure with grand scale") that names no real
         // plot to verify against.
         if (discoverResults.length === 0 && genreIds.length > 1) {
-          discoverResults = await fetchRecommendPool(
-            languageCode,
-            [genreIds[0]],
-            preferredType,
-            dateGte,
-            dateLte
-          );
+          discoverResults = await fetchRecommendPool({
+            ...baseOptions,
+            genreIds: [genreIds[0]],
+            providerIds: [],
+          });
         }
 
         if (discoverResults.length > 0) {
@@ -576,52 +740,50 @@ export const findMovies = async (
             `[Search] Fetched ${discoverResults.length} candidates from TMDB discover.`
           );
 
-          let foundMovies: EnrichedMedia[] = [];
+          const preRanked = lexicalPreRank(
+            baseQuery,
+            discoverResults,
+            moodAwareGenres
+          );
+          const shortlist = preRanked.slice(0, RECOMMEND_SHORTLIST);
+          const reasons = new Map<number, string>();
+          let ordered: BasicTmdbResult[] = preRanked;
 
           try {
-            const recommendedTitles = await callGroqRecommend(
-              description,
-              discoverResults
-            );
-
-            if (recommendedTitles && recommendedTitles.length > 0) {
+            const picks = await callGroqRecommend(description, shortlist);
+            if (picks.length > 0) {
               log.debug(
-                `[Search] AI ranked ${recommendedTitles.length} titles from candidate pool.`
+                `[Search] AI ranked ${picks.length} titles from candidate pool.`
               );
-              // Resolve against TMDB again (preserving language lock)
-              const results = await Promise.all(
-                recommendedTitles.map((item) =>
-                  fetchEnrichedData(
-                    item.title,
-                    item.year?.toString() || "",
-                    item.media_type || preferredType,
-                    languageCodes
-                  )
-                )
-              );
-              foundMovies = results.filter(Boolean) as EnrichedMedia[];
+              const chosen = picks.map(({ index, reason }) => {
+                const item = shortlist[index];
+                if (reason) reasons.set(item.id, reason);
+                return item;
+              });
+              const chosenIds = new Set(chosen.map((item) => item.id));
+              ordered = [
+                ...chosen,
+                ...preRanked.filter((item) => !chosenIds.has(item.id)),
+              ];
             }
           } catch (e) {
+            // The pool is real and already filtered, so the pre-ranked pool
+            // is still a good answer when ranking fails. Falling through to
+            // the identify-a-title ladder (as this once did) produced "No
+            // Matches Found" for mood queries that name no specific title.
             log.warn(
               { err: String(e) },
-              "[Search] AI ranking of candidate pool failed."
+              "[Search] AI ranking of candidate pool failed; using pre-ranked pool."
             );
           }
 
-          // The AI ranking/resolution step is a refinement on top of a pool
-          // that is already mood/genre-filtered and real (it came straight
-          // from TMDB) — if ranking fails or every ranked title fails to
-          // re-resolve, the pool itself is still a perfectly good answer.
-          // Falling through to the generic identify-a-title ladder instead
-          // (as this used to) reliably produced "No Matches Found" for
-          // vague mood/vibe queries, which have no single specific title to
-          // identify from a plain description.
-          if (foundMovies.length === 0) {
-            log.debug(
-              "[Search] AI ranking unavailable or empty; using discover pool directly."
-            );
-            foundMovies = await enrichWithDeepData(discoverResults, 10);
-          }
+          const final = diversify(ordered, RECOMMEND_RESULTS);
+          const enriched = await enrichWithDeepData(final, RECOMMEND_RESULTS);
+          const foundMovies = enriched.map((item) =>
+            reasons.has(item.id)
+              ? { ...item, match_reason: reasons.get(item.id) }
+              : item
+          );
 
           if (foundMovies.length > 0) {
             await respond(foundMovies, "recommend", 86400);
@@ -629,7 +791,6 @@ export const findMovies = async (
           }
         }
       }
-
       log.debug(
         "[Search] Recommend mode yielded nothing from TMDB discover. Falling back to AI ladder."
       );
@@ -639,9 +800,16 @@ export const findMovies = async (
     if (mode !== "recommend" && isTitle) {
       log.debug("[Search] Detected title query. Skipping AI Search.");
 
-      const directResults = await searchTmdbDirect(description);
+      const directResults =
+        titleResults ?? (await searchTmdbDirect(description));
+      // Quality gate: a 3+ word query whose best hit is a weak title match is
+      // probably a description after all.
+      const weak =
+        wordCount >= 3 &&
+        bestTitleSimilarity(description, directResults) <
+          TITLE_FAST_PATH_MIN_SIMILARITY;
 
-      if (directResults.length > 0) {
+      if (directResults.length > 0 && !weak) {
         const enriched = await enrichWithDeepData(directResults);
         await respond(enriched, "title", 3600);
         return;
@@ -737,6 +905,11 @@ export const findMovies = async (
         structuredParams.media_types[0] === "movie");
     const strictMediaType = userWantsTV !== userWantsMovie;
 
+    const rankingConstraints: RankingConstraints = {
+      params: structuredParams,
+      languages: expectedLanguages,
+    };
+
     const resolveAiSuggestions = async (
       suggestions: AiSuggestion[]
     ): Promise<EnrichedMedia[]> => {
@@ -757,7 +930,47 @@ export const findMovies = async (
           );
         })
       );
-      return results.filter(Boolean) as EnrichedMedia[];
+      const matches: AiMatch[] = [];
+      results.forEach((item, index) => {
+        if (item) matches.push({ item, suggestion: suggestions[index] });
+      });
+      return rankAiMatches(baseQuery, matches, rankingConstraints);
+    };
+
+    /**
+     * "You may also mean": tops a short AI answer up to six titles from the
+     * best match's TMDB recommendations. No extra LLM call.
+     */
+    const withRelatedFill = async (
+      movies: EnrichedMedia[]
+    ): Promise<EnrichedMedia[]> => {
+      const need = AI_MIN_RESULTS - movies.length;
+      if (mode !== "ai" || movies.length === 0 || need <= 0) return movies;
+      try {
+        const top = movies[0];
+        const candidates = await fetchTmdbRecommendationsById(
+          top.id,
+          top.media_type
+        );
+        const picks = pickRelatedCandidates(
+          candidates,
+          movies,
+          rankingConstraints,
+          need
+        );
+        if (picks.length === 0) return movies;
+        const related = await enrichWithDeepData(picks, picks.length);
+        return [
+          ...movies,
+          ...related.map((item) => ({
+            ...item,
+            match_kind: "related" as const,
+          })),
+        ];
+      } catch (error) {
+        log.debug({ err: String(error) }, "[Search] Related fill skipped");
+        return movies;
+      }
     };
 
     const isShortQuery = baseQuery.split(/\s+/).filter(Boolean).length < 8;
@@ -822,6 +1035,7 @@ export const findMovies = async (
     }
 
     if (foundMovies.length > 0) {
+      foundMovies = await withRelatedFill(foundMovies);
       await respond(foundMovies, "ai", 86400);
       return;
     }
@@ -875,15 +1089,26 @@ export const getSimilar = async (
   req: Request,
   res: Response
 ): Promise<void> => {
-  const { title, media_type, year, genres, overview, cast, director } =
-    req.body as GetSimilarRequest;
+  const {
+    id,
+    title,
+    media_type,
+    year,
+    genres,
+    overview,
+    cast,
+    director,
+    original_language,
+  } = req.body as GetSimilarRequest;
   if (!title || !media_type) {
     res.status(400).json({ error: "Title/Type required" });
     return;
   }
 
   try {
-    const cacheKey = CacheKeys.similar(media_type, title, year);
+    const cacheKey = id
+      ? CacheKeys.similarById(media_type, id)
+      : CacheKeys.similar(media_type, title, year);
     const cached = await cache.get<SimilarResponse>(cacheKey);
     if (cached) {
       res.setHeader("X-Cache", "HIT");
@@ -893,8 +1118,22 @@ export const getSimilar = async (
 
     let finalResults: EnrichedMedia[] = [];
 
+    // 0. With an id, TMDB's own graph (recommendations + similar +
+    //    collection, re-scored) answers without an LLM call or title search.
+    if (id) {
+      const native = await getNativeSimilarById({
+        id,
+        media_type,
+        genres: genres ?? [],
+        original_language: original_language ?? "",
+      });
+      if (native.length > 0) {
+        finalResults = await enrichWithDeepData(native, native.length);
+      }
+    }
+
     // 1. Try AI with enriched context when enabled
-    if (AI_SIMILAR_ENABLED) {
+    if (finalResults.length === 0 && AI_SIMILAR_ENABLED) {
       try {
         const enrichedData = { genres, overview, cast, director };
         const recommendations = await callGroqSimilar(

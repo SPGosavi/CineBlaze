@@ -34,6 +34,13 @@ import type {
 import { childLogger } from "../utils/logger.js";
 import { recordEvalGroundingSource } from "../eval/telemetry.js";
 import { groqChat } from "./llm/groq.js";
+import { detectPeopleInQuery, type DetectedPeople } from "./peopleDetection.js";
+import { parseQueryConstraints } from "../utils/queryConstraints.js";
+import {
+  isEmbeddingsConfigured,
+  semanticSearchByQuery,
+} from "./embeddingService.js";
+import { isDatabaseEnabled } from "../db/index.js";
 import { z } from "zod";
 
 const log = childLogger("ai");
@@ -97,7 +104,10 @@ function escapeRegex(value: string): string {
 export function extractStructuredParamsLocal(query: string): StructuredParams {
   const { baseQuery, refinements } = splitRefinementQuery(query);
   const fullText = `${baseQuery} ${refinements.join(" ")}`.trim();
-  const lower = fullText.toLowerCase();
+  const constraints = parseQueryConstraints(fullText);
+  // Exclusions, runtimes, platforms and year ranges are consumed first so
+  // "not horror" does not also read as a horror request.
+  const lower = constraints.remaining;
 
   let language: string | null = null;
   let stripped = lower;
@@ -154,9 +164,11 @@ export function extractStructuredParamsLocal(query: string): StructuredParams {
         ? ["tv"]
         : ["movie", "tv"];
 
-  let era: string | null = null;
+  let era: string | null = constraints.yearRange;
   const fullDecade = /\b((?:19|20)\d0)s?\b/i.exec(lower);
-  if (fullDecade) {
+  if (era) {
+    // A year range already claimed the years in the query.
+  } else if (fullDecade) {
     era = `${fullDecade[1]}s`;
     stripped = stripped.replace(fullDecade[0], " ");
   } else {
@@ -174,7 +186,7 @@ export function extractStructuredParamsLocal(query: string): StructuredParams {
   }
 
   const mood_tags: MoodTag[] = MOOD_PATTERNS.filter((m) =>
-    m.pattern.test(fullText)
+    m.pattern.test(lower)
   ).map((m) => m.tag);
 
   const remainingTokens = extractContentTokens(stripped, 6);
@@ -186,7 +198,7 @@ export function extractStructuredParamsLocal(query: string): StructuredParams {
 
   return {
     language,
-    genres,
+    genres: genres.filter((g) => !constraints.exclude_genres.includes(g)),
     actors: [],
     directors: [],
     plot_keywords,
@@ -194,6 +206,9 @@ export function extractStructuredParamsLocal(query: string): StructuredParams {
     media_types,
     era,
     is_generic,
+    exclude_genres: constraints.exclude_genres,
+    max_runtime: constraints.max_runtime,
+    providers: constraints.providers,
   };
 }
 
@@ -205,7 +220,8 @@ export async function extractStructuredParams(
   query: string
 ): Promise<StructuredParams> {
   if (!LLM_EXTRACT_PARAMS) {
-    return extractStructuredParamsLocal(query);
+    const local = extractStructuredParamsLocal(query);
+    return withDetectedPeople(local, splitRefinementQuery(query).baseQuery);
   }
 
   const prompt = `You are a movie/TV query parser. Extract structured parameters from the user's description.
@@ -290,15 +306,22 @@ Query: "${query}"`;
     const parsed = parseJsonObjectSafe(content, "extractStructuredParams");
     const result = structuredParamsSchema.parse(parsed);
     log.debug({ payload: JSON.stringify(result) }, `[AI] Structured Params:`);
+    // The model is not asked for these; the deterministic parser covers them.
+    const extra = parseQueryConstraints(query);
     return {
+      exclude_genres: extra.exclude_genres,
+      max_runtime: extra.max_runtime,
+      providers: extra.providers,
       language: result.language ?? null,
-      genres: result.genres,
+      genres: result.genres.filter(
+        (g) => !extra.exclude_genres.includes(g.toLowerCase())
+      ),
       actors: result.actors,
       directors: result.directors,
       plot_keywords: result.plot_keywords ?? null,
       mood_tags: result.mood_tags as MoodTag[],
       media_types: result.media_types as MediaType[],
-      era: result.era ?? null,
+      era: result.era ?? extra.yearRange ?? null,
       is_generic: result.is_generic,
     };
   } catch (e: any) {
@@ -311,6 +334,45 @@ Query: "${query}"`;
     );
     return getDefaultParams();
   }
+}
+
+/**
+ * Adds actors/directors found by TMDB person search to locally parsed
+ * params, and drops their names from the plot keywords so a query like
+ * "akshay kumar comedy" is treated as a browse, not a plot.
+ */
+async function withDetectedPeople(
+  params: StructuredParams,
+  baseQuery: string
+): Promise<StructuredParams> {
+  let detected: DetectedPeople;
+  try {
+    detected = await detectPeopleInQuery(baseQuery);
+  } catch (error) {
+    log.debug({ err: String(error) }, "[AI] People detection skipped");
+    return params;
+  }
+  if (detected.actors.length === 0 && detected.directors.length === 0) {
+    return params;
+  }
+
+  const nameTokens = new Set(
+    [...detected.actors, ...detected.directors].flatMap((name) =>
+      name.toLowerCase().split(/\s+/)
+    )
+  );
+  const plotTokens = (params.plot_keywords ?? "")
+    .split(/\s+/)
+    .filter((token) => token && !nameTokens.has(token));
+  const plot_keywords = plotTokens.length > 0 ? plotTokens.join(" ") : null;
+
+  return {
+    ...params,
+    actors: detected.actors,
+    directors: detected.directors,
+    plot_keywords,
+    is_generic: plot_keywords === null,
+  };
 }
 
 function getDefaultParams(): StructuredParams {
@@ -370,6 +432,14 @@ const suggestionItemSchema = z.object({
   title: z.string().min(1),
   year: z.string().optional().default(""),
   media_type: z.enum(["movie", "tv"]).optional(),
+  // Older prompts and the browser-search fallback do not return these; a
+  // malformed value is dropped rather than failing the whole payload.
+  confidence: z.number().min(0).max(1).optional().catch(undefined),
+  reason: z
+    .string()
+    .transform((value) => value.trim().slice(0, 200))
+    .optional()
+    .catch(undefined),
 });
 
 const suggestionsEnvelopeSchema = z.object({
@@ -568,10 +638,15 @@ async function fetchDDGLite(query: string): Promise<string> {
 
 // ─── TMDB Actor Filmography Fetch ───────────────────────────────────────────
 
+/**
+ * Grounding hints from a person's TMDB credits: their acting roles, or (for
+ * "director") the titles they directed.
+ */
 async function fetchActorFilmography(
   actorName: string,
   languageCodes: string[],
-  mediaTypes: MediaType[]
+  mediaTypes: MediaType[],
+  credit: "cast" | "director" = "cast"
 ): Promise<string> {
   try {
     // Step 1: Find the actor on TMDB
@@ -596,7 +671,10 @@ async function fetchActorFilmography(
     );
     const creditsData = (await creditsRes.json()) as any;
 
-    let castCredits = creditsData.cast || [];
+    let castCredits =
+      credit === "director"
+        ? (creditsData.crew || []).filter((c: any) => c.job === "Director")
+        : creditsData.cast || [];
 
     // Filter by language if specified. An umbrella term yields several codes,
     // so match against any of them rather than a single value.
@@ -632,7 +710,9 @@ async function fetchActorFilmography(
         const title = c.title || c.name;
         const year = (c.release_date || c.first_air_date || "").substring(0, 4);
         const overview = (c.overview || "").substring(0, 120);
-        return `[Actor Filmography] ${title} (${year}) [${c.media_type}]: ${overview}`;
+        const tag =
+          credit === "director" ? "Director Filmography" : "Actor Filmography";
+        return `[${tag}] ${title} (${year}) [${c.media_type}]: ${overview}`;
       })
       .join("\n");
   } catch (e: any) {
@@ -883,6 +963,19 @@ async function getStableContext(
     });
   }
 
+  if (sourceEnabled("director") && params.directors.length > 0) {
+    sources.push({
+      label: "director-filmography",
+      run: () =>
+        fetchActorFilmography(
+          params.directors[0],
+          languageCodes,
+          params.media_types,
+          "director"
+        ),
+    });
+  }
+
   // One discover call per language, capped so an umbrella term like "indian"
   // cannot fan out into a dozen parallel requests.
   if (sourceEnabled("discover") && params.is_generic) {
@@ -898,6 +991,35 @@ async function getStableContext(
         });
       }
     }
+  }
+
+  // Titles already indexed in pgvector whose plots sit closest to the query.
+  // A no-op (no embedding call) unless the database and embeddings are set up.
+  if (
+    sourceEnabled("semantic") &&
+    params.plot_keywords &&
+    isDatabaseEnabled() &&
+    isEmbeddingsConfigured()
+  ) {
+    sources.push({
+      label: "semantic",
+      run: async () => {
+        const matches = await semanticSearchByQuery(baseQuery, {
+          mediaType:
+            params.media_types.length === 1 ? params.media_types[0] : undefined,
+          languages: languageCodes.length > 0 ? languageCodes : undefined,
+          limit: 10,
+          minSimilarity: 0.55,
+        });
+        return matches
+          .slice(0, 5)
+          .map(
+            (m) =>
+              `[Semantic Match] ${m.title} (${(m.release_date || "").slice(0, 4) || "N/A"}) [${m.media_type}]: ${(m.overview || "").slice(0, 160)}`
+          )
+          .join("\n");
+      },
+    });
   }
 
   if (sourceEnabled("keyword") && params.plot_keywords) {
@@ -1059,39 +1181,63 @@ export async function callGroqSimilar(
 
 // ─── Recommend (AI-Powered) ──────────────────────────────────────────────
 
+const recommendPickSchema = z.object({
+  index: z.number().int(),
+  reason: z
+    .string()
+    .transform((value) => value.trim().slice(0, 200))
+    .catch(""),
+});
+
+const recommendEnvelopeSchema = z.object({
+  results: z.array(recommendPickSchema).max(8).default([]),
+});
+
+export interface RecommendPick {
+  /** Position in the pool that was sent to the model. */
+  index: number;
+  reason: string;
+}
+
+/**
+ * Ranks a TMDB candidate pool for a mood/vibe request. The model answers
+ * with pool indices, so every pick maps straight back to a real TMDB item —
+ * no second title search, and no way to smuggle in an invented title.
+ * Out-of-range and duplicate indices are dropped.
+ */
 export async function callGroqRecommend(
   userQuery: string,
   pool: import("../types/index.js").BasicTmdbResult[]
-): Promise<AiSuggestion[]> {
+): Promise<RecommendPick[]> {
   const poolContext = pool
     .map((item, index) => {
       const year = (item.release_date || "").substring(0, 4);
-      return `[${index}] ${item.title} (${year}) [${item.media_type}]: ${item.overview}`;
+      const genres = (item.genres ?? []).slice(0, 3).join(", ");
+      return `[${index}] ${item.title} (${year}) [${item.media_type}${genres ? `; ${genres}` : ""}]: ${(item.overview || "").slice(0, 220)}`;
     })
     .join("\n");
 
-  const systemPrompt = `You are a precise media recommendation expert.
-    Task: The user has requested a recommendation. We have filtered a candidate pool from TMDB using the user's genre/language/era constraints. 
-    You must select the top 1-5 titles from this specific candidate pool that best match the user's detailed plot or vibe request.
+  const systemPrompt = `You are a precise film and TV recommendation expert.
+    The candidate pool below was already filtered from TMDB by the user's genre, language and era constraints.
+    Pick the titles from the pool that best fit the user's request — their mood, themes and any plot ideas — best first.
 
     Candidate Pool:
     ${poolContext}
 
     Rules:
-    1. Select up to 5 titles from the Candidate Pool provided above.
-    2. Rank them by how well they match the user's request.
-    3. Return ONLY titles that exist in the candidate pool. Do not invent titles or bring in outside titles.
-    4. Provide a valid JSON object with a "results" key containing the array of matches. No markdown, no commentary.
-    Format: {"results": [{"title": "Title", "year": "YYYY", "media_type": "movie or tv"}]}`;
+    1. Choose 5-8 titles, referring to each by its [index] in the pool. Never invent titles.
+    2. Prefer variety: avoid picking several entries of the same franchise.
+    3. For each pick give a "reason": one sentence of at most 120 characters on why it fits this request, mentioning something concrete about the title.
+    4. Output a JSON object only, no markdown: {"results": [{"index": 3, "reason": "..."}]}`;
 
   const messages: ChatMessage[] = [
     { role: "system", content: systemPrompt },
-    { role: "user", content: `Rank the best matches for: ${userQuery}` },
+    { role: "user", content: `Recommend from the pool for: ${userQuery}` },
   ];
 
   try {
     const content = await groqChat(messages, {
-      temperature: 0.1,
+      temperature: 0.2,
       maxTokens: 2048,
       responseFormat: {
         type: "json_schema",
@@ -1104,16 +1250,15 @@ export async function callGroqRecommend(
             properties: {
               results: {
                 type: "array",
-                maxItems: 5,
+                maxItems: 8,
                 items: {
                   type: "object",
                   additionalProperties: false,
                   properties: {
-                    title: { type: "string" },
-                    year: { type: "string" },
-                    media_type: { type: "string", enum: ["movie", "tv"] },
+                    index: { type: "integer" },
+                    reason: { type: "string" },
                   },
-                  required: ["title", "year", "media_type"],
+                  required: ["index", "reason"],
                 },
               },
             },
@@ -1123,13 +1268,33 @@ export async function callGroqRecommend(
       },
       label: "callGroqRecommend",
     });
-    return parseSuggestionsSafe(content, "callGroqRecommend");
+
+    const parsed = recommendEnvelopeSchema.safeParse(
+      parseJsonObjectSafe(content, "callGroqRecommend")
+    );
+    if (!parsed.success) {
+      log.warn(
+        { err: parsed.error.message },
+        "[AI Recommend] Invalid ranking payload"
+      );
+      return [];
+    }
+
+    const seen = new Set<number>();
+    return parsed.data.results.filter(({ index }) => {
+      if (index < 0 || index >= pool.length || seen.has(index)) return false;
+      seen.add(index);
+      return true;
+    });
   } catch (e: any) {
+    if (e instanceof LlmResponseValidationError) {
+      log.warn({ err: e.message }, "[AI Recommend] Unparseable ranking");
+      return [];
+    }
     log.error({ err: String(e.message) }, "[AI Recommend] Error:");
     throw e;
   }
 }
-
 // ─── Core AI Identification Request ─────────────────────────────────────────
 
 async function makeGroqRequest(
@@ -1159,6 +1324,16 @@ async function makeGroqRequest(
   if (params.plot_keywords)
     constraints.push(`- Plot elements: ${params.plot_keywords}`);
   if (params.era) constraints.push(`- Era/Period: ${params.era}`);
+  if (params.exclude_genres?.length)
+    constraints.push(
+      `- Must NOT be: ${params.exclude_genres.join(", ")} (the user excluded these genres)`
+    );
+  if (params.max_runtime)
+    constraints.push(`- Runtime: at most ${params.max_runtime} minutes`);
+  if (params.providers?.length)
+    constraints.push(
+      `- Prefer titles streaming on: ${params.providers.join(", ")}`
+    );
   constraints.push(
     `- Media types to consider: ${params.media_types.join(", ")}`
   );
@@ -1170,8 +1345,8 @@ async function makeGroqRequest(
 
   // Determine result count guidance
   const resultGuidance = params.plot_keywords
-    ? "Return 1-3 titles that best match the specific plot described. If the plot description is specific enough to identify a single movie, return that one. If multiple movies match the described plot, return all of them (up to 3)."
-    : "Return 1-3 most relevant titles.";
+    ? "Return 1-5 titles, best match first. If the plot description is specific enough to identify a single title, return that one. If several titles match the described plot, return them all (up to 5)."
+    : "Return 1-5 most relevant titles, best first.";
 
   /**
    * The hint rules only make sense when there are hints.
@@ -1205,7 +1380,7 @@ async function makeGroqRequest(
     1. **NO HALLUCINATIONS**: Do not invent titles. Do not return unannounced titles with release years after ${currentYear} unless they are major confirmed productions.
     ${hintRules}
     4. **LANGUAGE LOCK**: If a language is specified in the constraints, you MUST ONLY return titles in that language. A Hindi movie is NOT a substitute for a Marathi movie, and vice versa. A Telugu movie is NOT a substitute for a Tamil movie. Different Indian languages are COMPLETELY DIFFERENT film industries with separate actors, directors, and stories. If the constraint names a region rather than a single language (for example "South Indian"), any of that region's languages is acceptable.
-    5. **ACTOR LOCK**: If actors are specified, every returned title MUST feature that actor in a significant role. Cross-reference with the actor filmography hints provided.
+    5. **ACTOR / DIRECTOR LOCK**: If actors are specified, every returned title MUST feature that actor in a significant role. If directors are specified, every returned title MUST be directed by them. Cross-reference with the filmography hints provided.
     6. **MEDIA TYPE**: Return both movies and TV shows unless the user specifically asks for one type. Use the "media_type" field correctly ("movie" or "tv").
     7. **PLOT PRECISION**: Match the SPECIFIC plot elements described. Do not return movies that share only the genre or general theme. For example, if the user says "recalling childhood love", the movie must specifically be about a character reminiscing about a past childhood love — not just any love story.
     8. **REGIONAL CINEMA & OTT EXPERTISE**: For regional cinema and streaming web series (Hindi, Marathi, Tamil, Telugu, Malayalam, etc., across Disney+ Hotstar, Netflix, Amazon Prime Video, ZEE5, SonyLIV, JioCinema), consider recent and non-mainstream titles that match the plot precisely. Never return generic partial words (e.g. "Future", "Phone") or substitute an English show when another language was requested.${
@@ -1220,7 +1395,10 @@ async function makeGroqRequest(
     ${externalContext}
 
     Output Requirement: Provide a valid JSON object with a "results" key containing the array of matches. Do not include markdown wraps or extra commentary.
-    Format: {"results": [{"title": "Exact Title", "year": "YYYY", "media_type": "movie or tv"}]}`;
+    For each title also give:
+    - "confidence": a number from 0 to 1 — how sure you are this title matches the description (1 = certain identification, 0.5 = plausible, below 0.35 = a guess).
+    - "reason": one sentence of at most 120 characters naming the concrete plot element that matches (not just the genre).
+    Format: {"results": [{"title": "Exact Title", "year": "YYYY", "media_type": "movie or tv", "confidence": 0.9, "reason": "..."}]}`;
 
   const messages: ChatMessage[] = [
     { role: "system", content: systemPrompt },
@@ -1252,8 +1430,16 @@ async function makeGroqRequest(
                   title: { type: "string" },
                   year: { type: "string" },
                   media_type: { type: "string", enum: ["movie", "tv"] },
+                  confidence: { type: "number" },
+                  reason: { type: "string" },
                 },
-                required: ["title", "year", "media_type"],
+                required: [
+                  "title",
+                  "year",
+                  "media_type",
+                  "confidence",
+                  "reason",
+                ],
               },
             },
           },

@@ -1,12 +1,14 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
-import { getTrending } from "@/lib/server-api";
+import { getTrending, type TrendingShelfKey } from "@/lib/server-api";
 import { sanitizeMediaList } from "@/lib/sanitize";
 import { SITE_DESCRIPTION } from "@/lib/constants";
 import SearchBar from "@/components/search/SearchBar";
 import MoodChips from "@/components/search/MoodChips";
 import ForYouShelf from "@/components/personalization/ForYouShelf";
 import Shelf from "@/components/media/Shelf";
+import RecentlyViewedShelf from "@/components/media/RecentlyViewed";
+import GenreBrowseRow from "@/components/browse/GenreBrowseRow";
 import { TrendingRowSkeleton } from "@/components/ui/Skeleton";
 import { FailedToLoad } from "@/components/ui/StatePanels";
 import Well from "@/components/ui/Well";
@@ -19,15 +21,22 @@ export const metadata: Metadata = {
 };
 
 interface ShelfSpec {
-  key: "all" | "netflix" | "prime";
+  key: TrendingShelfKey;
   title: string;
   density?: "spacious" | "compact";
+  href?: string;
 }
 
 const SHELVES: ShelfSpec[] = [
   { key: "all", title: "Trending now", density: "spacious" },
   { key: "netflix", title: "Popular on Netflix", density: "compact" },
   { key: "prime", title: "Popular on Prime Video", density: "compact" },
+  {
+    key: "anime",
+    title: "Popular anime",
+    density: "compact",
+    href: "/genre/anime?type=tv",
+  },
 ];
 
 /**
@@ -38,11 +47,13 @@ async function TrendingShelf({
   title,
   priority,
   density = "compact",
+  href,
 }: {
   shelf: ShelfSpec["key"];
   title: string;
   priority: boolean;
   density?: "spacious" | "compact";
+  href?: string;
 }) {
   const result = await getTrending(shelf);
 
@@ -67,6 +78,7 @@ async function TrendingShelf({
       items={sanitizeMediaList(result.data)}
       priority={priority}
       density={density}
+      href={href}
     />
   );
 }
@@ -96,16 +108,19 @@ export default function DiscoverPage() {
       {/* Shelves */}
       <div className="space-y-12">
         <ForYouShelf />
-        {SHELVES.map(({ key, title, density }, index) => (
+        <RecentlyViewedShelf />
+        {SHELVES.map(({ key, title, density, href }, index) => (
           <Suspense key={key} fallback={<TrendingRowSkeleton />}>
             <TrendingShelf
               shelf={key}
               title={title}
               priority={index === 0}
               density={density}
+              href={href}
             />
           </Suspense>
         ))}
+        <GenreBrowseRow />
       </div>
     </div>
   );

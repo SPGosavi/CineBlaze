@@ -40,6 +40,16 @@ export interface BasicTmdbResult {
   genres?: string[];
   /** Raw ISO 639-1 code from TMDB, e.g. "hi", "en". Not a display name. */
   original_language?: string;
+  /** TMDB vote count — how much to trust vote_average. */
+  vote_count?: number;
+  /** TMDB backdrop path, used for the detail-page hero. */
+  backdrop_path?: string | null;
+}
+
+/** A TMDB person reduced to what a link needs. */
+export interface PersonRef {
+  id: number;
+  name: string;
 }
 
 /** Streaming provider info from TMDB watch/providers endpoint */
@@ -71,6 +81,8 @@ export interface Ratings {
 export interface TmdbDetails {
   genres: string[];
   director: string;
+  /** Directors (movies) or creators (TV) with TMDB person ids. */
+  directors: PersonRef[];
   cast: string[];
   /** Runtime in minutes (movies only). */
   runtime?: number | null;
@@ -92,6 +104,14 @@ export interface EnrichedMedia extends BasicTmdbResult {
   runtime?: number | null;
   /** Number of seasons (TV series only). */
   number_of_seasons?: number | null;
+  /** Directors (movies) or creators (TV) with TMDB person ids. `director` stays the display string. */
+  directors?: PersonRef[];
+  /** True when TMDB lists the movie under /movie/now_playing for a configured region. Movies only. */
+  in_theaters?: boolean;
+  /** AI search: one short sentence explaining why this matched. */
+  match_reason?: string | null;
+  /** AI search: "exact" = the model's identification, "related" = a TMDB fill-in. */
+  match_kind?: "exact" | "related";
 }
 
 /** Partial enrichment returned by fetchEnrichedDataById (no ratings/poster/overview) */
@@ -100,6 +120,7 @@ export interface PartialEnrichedMedia {
   media_type: MediaType;
   genres: string[];
   director: string;
+  directors: PersonRef[];
   cast: string[];
   providers?: WatchProvider[];
   /** Runtime in minutes (movies only). */
@@ -129,6 +150,7 @@ export interface WatchlistItem extends EnrichedMedia {
   cast: string[];
   providers: WatchProvider[];
   director: string;
+  directors: PersonRef[];
   release_date: string;
   overview: string;
   vote_average: number;
@@ -201,6 +223,12 @@ export interface StructuredParams {
   media_types: MediaType[];
   era: string | null;
   is_generic: boolean;
+  /** Genres the user explicitly ruled out ("not horror"). */
+  exclude_genres?: string[];
+  /** Upper runtime bound in minutes ("under 2 hours"). */
+  max_runtime?: number | null;
+  /** Streaming platforms named in the query ("on netflix"). Lower-case keys. */
+  providers?: string[];
 }
 
 /** A single title suggestion from the LLM */
@@ -208,6 +236,10 @@ export interface AiSuggestion {
   title: string;
   year: string;
   media_type?: MediaType;
+  /** Model confidence, 0–1. */
+  confidence?: number;
+  /** One short sentence on why it matches. */
+  reason?: string;
 }
 
 // ─── Requests ───────────────────────────────────────────────────────────────
@@ -225,6 +257,8 @@ export interface DirectSearchRequest {
 
 /** POST /api/get-similar */
 export interface GetSimilarRequest {
+  /** TMDB id of the source title. When present the server skips a title search. */
+  id?: number;
   title: string;
   media_type: MediaType;
   year?: string;
@@ -232,6 +266,7 @@ export interface GetSimilarRequest {
   overview?: string;
   cast?: string[];
   director?: string;
+  original_language?: string;
 }
 
 /** POST /api/media-details */
@@ -276,6 +311,8 @@ export interface UserEventRequest {
 /** POST /api/find-movies */
 export interface MoviesResponse {
   movies: EnrichedMedia[];
+  /** Direct search only: people whose names match the query. */
+  people?: PersonSummary[];
 }
 
 /** POST /api/get-similar */
@@ -283,7 +320,7 @@ export interface SimilarResponse {
   similar: EnrichedMedia[];
 }
 
-/** GET /api/trending/* (TMDB-shaped) */
+/** GET /api/trending/* (TMDB-shaped). Shelves: all, indian, anime, netflix, prime, hotstar. */
 export interface TrendingResponse {
   results: EnrichedMedia[];
 }
@@ -316,3 +353,144 @@ export interface ApiErrorResponse {
   error: string;
   status?: number;
 }
+
+// ─── Browse ─────────────────────────────────────────────────────────────────
+
+export const BROWSE_SORTS = [
+  "popular",
+  "top_rated",
+  "newest",
+  "oldest",
+] as const;
+export type BrowseSort = (typeof BROWSE_SORTS)[number];
+
+export const DECADES = [
+  "2020s",
+  "2010s",
+  "2000s",
+  "1990s",
+  "1980s",
+  "1970s",
+  "older",
+] as const;
+export type Decade = (typeof DECADES)[number];
+
+export interface BrowseFilters {
+  type: MediaType;
+  sort: BrowseSort;
+  decade?: Decade;
+  /** ISO 639-1, e.g. "hi". */
+  lang?: string;
+  /** 0–10 */
+  minTmdb?: number;
+  /** 0–10 */
+  minImdb?: number;
+  /** 0–100 */
+  minRt?: number;
+  /** TMDB page cursor, 1–50. */
+  page: number;
+}
+
+/** GET /api/browse/genre/:slug */
+export interface BrowseResponse {
+  genre: { slug: string; label: string; description: string };
+  results: EnrichedMedia[];
+  filters: BrowseFilters;
+  /** Next TMDB page cursor, or null when exhausted. */
+  nextPage: number | null;
+  /** TMDB's total when no post-filter (IMDb/RT) is active; null otherwise. */
+  totalResults: number | null;
+  /** Human-readable caveats about how the results were produced. */
+  notes: string[];
+}
+
+// ─── People ─────────────────────────────────────────────────────────────────
+
+export const PERSON_ROLES = [
+  "directing",
+  "acting",
+  "writing",
+  "producing",
+] as const;
+export type PersonRole = (typeof PERSON_ROLES)[number];
+
+export function isPersonRole(value: unknown): value is PersonRole {
+  return (
+    typeof value === "string" &&
+    (PERSON_ROLES as readonly string[]).includes(value)
+  );
+}
+
+export interface PersonDetails {
+  id: number;
+  name: string;
+  profile_path: string | null;
+  biography: string;
+  birthday: string | null;
+  deathday: string | null;
+  place_of_birth: string | null;
+  known_for_department: string;
+  imdb_id: string | null;
+}
+
+export interface FilmographyEntry extends EnrichedMedia {
+  /** Jobs on this title, e.g. ["Director", "Writer"]. Empty for acting credits. */
+  jobs: string[];
+  character?: string | null;
+  popularity: number;
+}
+
+/** GET /api/person/:id */
+export interface PersonResponse {
+  person: PersonDetails;
+  role: PersonRole;
+  availableRoles: PersonRole[];
+  knownFor: FilmographyEntry[];
+  filmography: FilmographyEntry[];
+  stats: {
+    count: number;
+    firstYear: number | null;
+    latestYear: number | null;
+    avgTmdb: number | null;
+  };
+}
+
+/** GET /api/person/lookup?name=&role= */
+export interface PersonLookupResponse {
+  id: number | null;
+}
+
+/** Optional people strip on direct search. */
+export interface PersonSummary {
+  id: number;
+  name: string;
+  profile_path: string | null;
+  department: string;
+  known_for: string[];
+}
+
+// ─── Suggestions ────────────────────────────────────────────────────────────
+
+export type Suggestion =
+  | {
+      kind: "title";
+      id: number;
+      media_type: MediaType;
+      title: string;
+      year: string;
+      poster_path: string | null;
+    }
+  | {
+      kind: "person";
+      id: number;
+      name: string;
+      profile_path: string | null;
+      department: string;
+    };
+
+/** GET /api/suggest?q= */
+export interface SuggestResponse {
+  suggestions: Suggestion[];
+}
+
+export * from "./genres.js";

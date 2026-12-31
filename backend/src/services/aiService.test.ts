@@ -21,6 +21,7 @@ import { groqChat } from "./llm/groq.js";
 import {
   callGroqWithFallback,
   callGroqBrowserSearch,
+  callGroqRecommend,
   extractStructuredParamsLocal,
 } from "./aiService.js";
 
@@ -155,5 +156,53 @@ describe("aiService grounding and prompt safeguards", () => {
     expect(genericQuery.media_types).toEqual(["movie"]);
     expect(genericQuery.is_generic).toBe(true);
     expect(groqChat).not.toHaveBeenCalled();
+  });
+
+  it("extractStructuredParamsLocal reads exclusions, runtime, platforms and year ranges", () => {
+    const params = extractStructuredParamsLocal(
+      "thriller on netflix, not horror, under 2 hours, after 2015"
+    );
+    const year = new Date().getFullYear();
+    expect(params.genres).toEqual(["thriller"]);
+    expect(params.exclude_genres).toEqual(["horror"]);
+    expect(params.max_runtime).toBe(120);
+    expect(params.providers).toEqual(["netflix"]);
+    expect(params.era).toBe(`2016-${year}`);
+  });
+});
+
+describe("callGroqRecommend", () => {
+  it("returns in-range, de-duplicated pool indices with reasons", async () => {
+    vi.mocked(groqChat).mockResolvedValueOnce(
+      JSON.stringify({
+        results: [
+          { index: 1, reason: "Gentle comedy about grief" },
+          { index: 1, reason: "duplicate" },
+          { index: 7, reason: "out of range" },
+          { index: 0, reason: "Warm ensemble road trip" },
+        ],
+      })
+    );
+    const pool = [0, 1].map((id) => ({
+      id,
+      title: `T${id}`,
+      media_type: "movie" as const,
+      release_date: "2010-01-01",
+      overview: "",
+      poster_path: "",
+      vote_average: 7,
+      genres: [],
+      original_language: "en",
+    }));
+
+    await expect(callGroqRecommend("feel good", pool)).resolves.toEqual([
+      { index: 1, reason: "Gentle comedy about grief" },
+      { index: 0, reason: "Warm ensemble road trip" },
+    ]);
+  });
+
+  it("returns nothing for an unparseable payload", async () => {
+    vi.mocked(groqChat).mockResolvedValueOnce("not json");
+    await expect(callGroqRecommend("x", [])).resolves.toEqual([]);
   });
 });

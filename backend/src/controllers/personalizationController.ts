@@ -1,5 +1,9 @@
 import type { Request, Response } from "express";
-import type { ForYouResponse, UserEventRequest } from "../types/index.js";
+import type {
+  ForYouResponse,
+  MediaType,
+  UserEventRequest,
+} from "../types/index.js";
 import {
   getRecentHistory,
   getSelectionPriors,
@@ -9,8 +13,16 @@ import {
 import { computeTasteProfile } from "../jobs/tasteProfile.js";
 import {
   fetchRecommendPool,
+  fetchTmdbRecommendationsById,
   enrichWithDeepData,
 } from "../services/tmdbService.js";
+import {
+  seedTitles,
+  seenKeys,
+  weightedPrimaryType,
+  weightedTopGenres,
+  type HistoryEvent,
+} from "../services/recommendService.js";
 import { getGenreIds } from "../utils/languageMap.js";
 import { childLogger } from "../utils/logger.js";
 import * as cache from "../cache/index.js";
@@ -43,21 +55,12 @@ function enrichEventGenres(input: {
   return Array.from(new Set(values)).slice(0, 30);
 }
 
-function topHistoryGenres(
-  recentHistory: { genres: string[] | null }[],
-  limit = 3
-): string[] {
-  const weights = new Map<string, number>();
-  for (const entry of recentHistory) {
-    for (const genre of entry.genres ?? []) {
-      if (!genre || genre.startsWith("__")) continue;
-      weights.set(genre, (weights.get(genre) ?? 0) + 1);
-    }
-  }
-  return [...weights.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, limit)
-    .map(([genre]) => genre);
+function mediaKey(item: { id: number; media_type: string }): string {
+  return `${item.media_type}:${item.id}`;
+}
+
+function seedReason(title: string): string {
+  return `Because you added \u201c${title}\u201d`;
 }
 
 function dedupeById<T extends { id: number; media_type: string }>(
@@ -185,7 +188,8 @@ export async function getForYou(req: Request, res: Response): Promise<void> {
     const profileTopGenres = (profile?.topGenres || [])
       .map((entry) => entry.genre)
       .filter((genre) => !genre.startsWith("__"));
-    const sparseTopGenres = topHistoryGenres(recentHistory, 3);
+    const history = recentHistory as HistoryEvent[];
+    const sparseTopGenres = weightedTopGenres(history, 3);
     const topGenres =
       profileTopGenres.length > 0
         ? profileTopGenres.slice(0, 3)
@@ -196,42 +200,53 @@ export async function getForYou(req: Request, res: Response): Promise<void> {
     );
     const primaryLanguage = preferredLanguages[0] || "";
 
-    const movieEvents = recentHistory.filter(
-      (entry) => entry.mediaType === "movie"
-    ).length;
-    const tvEvents = recentHistory.filter(
-      (entry) => entry.mediaType === "tv"
-    ).length;
-    const primaryType = tvEvents > movieEvents ? "tv" : "movie";
+    const primaryType = weightedPrimaryType(history);
     const secondaryType = primaryType === "movie" ? "tv" : "movie";
 
     const genreIds = getGenreIds(topGenres);
 
+    // Item-based seeds: TMDB recommendations for the latest saved titles.
+    const seeds = tier === "cold" ? [] : seedTitles(history, 3);
+    const seedLists = await Promise.all(
+      seeds.map((seed) =>
+        fetchTmdbRecommendationsById(seed.tmdbId, seed.mediaType as MediaType)
+      )
+    );
+    const seedOf = new Map<string, HistoryEvent>();
+    seedLists.forEach((list, index) => {
+      for (const item of list.slice(0, 10)) {
+        const itemKey = mediaKey(item);
+        if (!seedOf.has(itemKey)) seedOf.set(itemKey, seeds[index]);
+      }
+    });
+
     const candidateChunks = await Promise.all([
-      fetchRecommendPool(
-        tier === "warm" ? primaryLanguage : "",
-        tier === "cold" ? [] : genreIds,
-        primaryType,
-        "",
-        ""
-      ),
-      fetchRecommendPool(
-        "",
-        tier === "cold" ? [] : genreIds,
-        secondaryType,
-        "",
-        ""
-      ),
+      fetchRecommendPool({
+        mediaType: primaryType,
+        languageCode: tier === "warm" ? primaryLanguage : "",
+        genreIds: tier === "cold" ? [] : genreIds,
+        pages: 1,
+      }),
+      fetchRecommendPool({
+        mediaType: secondaryType,
+        genreIds: tier === "cold" ? [] : genreIds,
+        pages: 1,
+      }),
       tier === "cold"
-        ? fetchRecommendPool("", [], "movie", "", "")
+        ? fetchRecommendPool({ mediaType: "movie", pages: 1 })
         : Promise.resolve([]),
     ]);
 
-    const candidates = dedupeById(candidateChunks.flat());
+    // Never recommend back what the user already saved or watched.
+    const alreadySeen = seenKeys(history);
+    const candidates = dedupeById([
+      ...seedLists.flat(),
+      ...candidateChunks.flat(),
+    ]).filter((item) => !alreadySeen.has(mediaKey(item)));
     const fallbackCandidates =
       candidates.length > 0
         ? candidates
-        : await fetchRecommendPool("", [], "movie", "", "");
+        : await fetchRecommendPool({ mediaType: "movie", pages: 1 });
 
     const candidateIds = fallbackCandidates.map((item) => item.id);
     const clickPriors = await getSelectionPriors(candidateIds, 180);
@@ -267,6 +282,7 @@ export async function getForYou(req: Request, res: Response): Promise<void> {
         const genreBoost = genreOverlap * 0.9;
         const indexBias = (fallbackCandidates.length - index) * 0.01;
         const mediaTypeBoost = item.media_type === primaryType ? 0.25 : 0;
+        const seedBoost = seedOf.has(mediaKey(item)) ? 1.0 : 0;
 
         return {
           item,
@@ -277,17 +293,22 @@ export async function getForYou(req: Request, res: Response): Promise<void> {
             languageBoost +
             ratingBoost +
             indexBias +
-            mediaTypeBoost,
+            mediaTypeBoost +
+            seedBoost,
         };
       })
       .sort((a, b) => b.score - a.score)
       .map((entry) => entry.item);
 
     const recommendations = await enrichWithDeepData(ranked, count);
+    const topSeed = recommendations[0]
+      ? seedOf.get(mediaKey(recommendations[0]))
+      : undefined;
     const response: ForYouResponse = {
       recommendations,
-      reason:
-        tier === "cold"
+      reason: topSeed?.title
+        ? seedReason(topSeed.title)
+        : tier === "cold"
           ? "Popular picks while we learn your taste"
           : tier === "sparse"
             ? topGenres.length > 0
@@ -326,7 +347,10 @@ export async function getForYou(req: Request, res: Response): Promise<void> {
       "For You recommendation generation failed; serving unpersonalized fallback"
     );
     try {
-      const fallbackPool = await fetchRecommendPool("", [], "movie", "", "");
+      const fallbackPool = await fetchRecommendPool({
+        mediaType: "movie",
+        pages: 1,
+      });
       const recommendations = await enrichWithDeepData(fallbackPool, count);
       res.json({
         recommendations,

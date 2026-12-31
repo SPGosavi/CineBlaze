@@ -325,12 +325,15 @@ export const TAVILY_TIMEOUT_MS =
  * Comma-separated grounding source toggles for safe A/B retrieval experiments.
  *
  * Example:
- *   GROUNDING_SOURCES=wiki,tmdb,keyword,actor,discover
+ *   GROUNDING_SOURCES=wiki,tmdb,keyword,actor,director,discover,semantic
  *
  * When unset, all sources stay enabled.
  */
 export const GROUNDING_SOURCES = new Set(
-  (process.env.GROUNDING_SOURCES || "wiki,tmdb,ddg,actor,discover,keyword")
+  (
+    process.env.GROUNDING_SOURCES ||
+    "wiki,tmdb,ddg,actor,director,discover,keyword,semantic"
+  )
     .split(",")
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean)
@@ -364,3 +367,23 @@ export const PROVIDERS: Providers = {
   prime: 119,
   hotstar: 122,
 };
+
+// ─── Theatrical / Browse ────────────────────────────────────────────────────
+
+/** Regions whose TMDB /movie/now_playing lists mark a title as "in theatres". */
+export const THEATRICAL_REGIONS = (process.env.THEATRICAL_REGIONS || "IN,US")
+  .split(",")
+  .map((region) => region.trim().toUpperCase())
+  .filter((region) => /^[A-Z]{2}$/.test(region));
+
+/**
+ * Ceiling on OMDb lookups a single genre-browse request may spend when an
+ * IMDb or Rotten Tomatoes filter is active. The free OMDb key allows 1,000
+ * requests a day; ratings are cached for 24h, so repeat browsing is cheap.
+ */
+export const BROWSE_MAX_OMDB_LOOKUPS_PER_REQUEST =
+  Number(process.env.BROWSE_MAX_OMDB_LOOKUPS_PER_REQUEST) || 60;
+
+/** Typeahead is chatty by nature, so it gets its own, larger bucket. */
+export const RATE_LIMIT_SUGGEST_PER_HOUR =
+  Number(process.env.RATE_LIMIT_SUGGEST_PER_HOUR) || 600;

@@ -4,7 +4,8 @@ import SlidingTitle from "@/components/ui/SlidingTitle";
 
 import Link from "next/link";
 import type { SanitizedMedia } from "@cineblaze/shared";
-import { releaseYear } from "@/lib/sanitize";
+import { Sparkles } from "lucide-react";
+import { isInTheatres, releaseYear } from "@/lib/sanitize";
 import { getLanguageName } from "@/lib/language";
 import Poster from "@/components/ui/Poster";
 import Frame from "@/components/ui/Frame";
@@ -13,12 +14,19 @@ import Label from "@/components/ui/Label";
 import Rating from "@/components/ui/Rating";
 import WatchlistButton from "@/components/media/WatchlistButton";
 import TrackedResultLink from "@/components/search/TrackedResultLink";
+import GenreChips from "@/components/media/GenreChips";
+import PersonLinks from "@/components/media/PersonLinks";
+import TheatreBadge from "@/components/media/TheatreBadge";
 
 export interface MediaCardProps {
   item: SanitizedMedia;
   priority?: boolean;
   searchQuery?: string;
   attributionTags?: string[];
+  /** Extra context line, e.g. a role on a filmography ("as Bruce Wayne"). */
+  note?: string;
+  /** Hide the director byline (on that director's own page). */
+  hideDirector?: boolean;
 }
 
 /**
@@ -32,10 +40,13 @@ export default function MediaCard({
   priority = false,
   searchQuery,
   attributionTags = [],
+  note,
+  hideDirector = false,
 }: MediaCardProps) {
   const year = releaseYear(item);
   const isTv = item.media_type === "tv";
   const language = getLanguageName(item.original_language);
+  const inTheatres = isInTheatres(item);
   const imdbNum = item.imdb_rating ? parseFloat(item.imdb_rating) : null;
   const rtNum = item.rotten_tomatoes
     ? parseFloat(item.rotten_tomatoes.replace("%", ""))
@@ -44,7 +55,7 @@ export default function MediaCard({
   const titleLinkContent = <SlidingTitle text={item.title} />;
 
   return (
-    <article className="group relative flex h-full flex-col overflow-hidden rounded-lg border border-rule bg-paper-2 transition-colors duration-short hover:border-muted/50">
+    <article className="group relative flex h-full flex-col overflow-hidden rounded-lg border border-rule bg-paper-2 transition-[border-color,transform] duration-short ease-out hover:-translate-y-0.5 hover:border-muted/50 motion-reduce:hover:translate-y-0">
       {/* Poster in Frame */}
       <Frame aspectRatio="poster" hasScrim>
         {searchQuery ? (
@@ -77,9 +88,12 @@ export default function MediaCard({
             />
           </Link>
         )}
-        <span className="absolute top-2.5 left-2.5 z-10 rounded-full border border-rule bg-paper-2/90 px-2.5 py-0.5 font-body text-xs font-medium text-ink pointer-events-none">
-          {isTv ? "TV" : "Film"}
-        </span>
+        <div className="pointer-events-none absolute top-2.5 left-2.5 z-10 flex flex-col items-start gap-1.5">
+          <span className="rounded-full border border-rule bg-paper-2/90 px-2.5 py-0.5 font-body text-xs font-medium text-ink">
+            {isTv ? "TV" : "Film"}
+          </span>
+          {inTheatres && <TheatreBadge />}
+        </div>
       </Frame>
 
       {/* Card Body */}
@@ -108,7 +122,11 @@ export default function MediaCard({
 
           {/* Metadata byline (Geist) */}
           <div className="flex flex-wrap items-center gap-2 text-xs font-body text-muted">
-            {year && <Figure value={year} size="sm" className="text-muted" />}
+            {year === "N/A" ? (
+              <span>Announced</span>
+            ) : (
+              year && <Figure value={year} size="sm" className="text-muted" />
+            )}
             {language && (
               <>
                 <span className="opacity-40" aria-hidden="true">
@@ -117,25 +135,53 @@ export default function MediaCard({
                 <span>{language}</span>
               </>
             )}
-            {item.director && item.director !== "Unknown" && (
+            {!hideDirector && item.director && item.director !== "Unknown" && (
               <>
                 <span className="opacity-40" aria-hidden="true">
                   /
                 </span>
-                <span className="truncate max-w-[120px]">{item.director}</span>
+                <PersonLinks
+                  people={item.directors}
+                  fallbackNames={item.director}
+                  role="directing"
+                  className="truncate max-w-[140px]"
+                />
               </>
             )}
           </div>
 
-          {attributionTags.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 text-xs font-body text-accent">
-              {attributionTags.slice(0, 2).map((tag, idx) => (
-                <span key={tag}>
-                  {idx > 0 && <span className="mr-1.5 opacity-50">·</span>}
-                  {tag}
-                </span>
-              ))}
-            </div>
+          {note && (
+            <p className="font-body text-xs text-ink-2 line-clamp-1">{note}</p>
+          )}
+
+          <GenreChips
+            genres={item.genres}
+            mediaType={item.media_type}
+            max={2}
+            size="sm"
+            className="max-h-[26px] overflow-hidden"
+          />
+
+          {item.match_reason ? (
+            <p className="flex gap-1.5 font-body text-xs leading-snug text-ink-2 line-clamp-2">
+              <Sparkles
+                size={12}
+                aria-hidden="true"
+                className="mt-0.5 shrink-0 text-accent"
+              />
+              <span>{item.match_reason}</span>
+            </p>
+          ) : (
+            attributionTags.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-xs font-body text-accent">
+                {attributionTags.slice(0, 2).map((tag, idx) => (
+                  <span key={tag}>
+                    {idx > 0 && <span className="mr-1.5 opacity-50">·</span>}
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            )
           )}
         </div>
 

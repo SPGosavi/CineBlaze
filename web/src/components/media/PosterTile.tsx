@@ -2,12 +2,13 @@ import SlidingTitle from "@/components/ui/SlidingTitle";
 import SlidingRatings from "@/components/ui/SlidingRatings";
 import Link from "next/link";
 import type { SanitizedMedia } from "@cineblaze/shared";
-import { releaseYear } from "@/lib/sanitize";
+import { isInTheatres, releaseYear } from "@/lib/sanitize";
 import Poster from "@/components/ui/Poster";
 import Frame from "@/components/ui/Frame";
 import Rating from "@/components/ui/Rating";
 import Figure from "@/components/ui/Figure";
 import WatchlistButton from "./WatchlistButton";
+import TheatreBadge from "./TheatreBadge";
 
 export interface PosterTileProps {
   item: SanitizedMedia;
@@ -24,6 +25,7 @@ export default function PosterTile({
   density = "compact",
 }: PosterTileProps) {
   const year = releaseYear(item);
+  const inTheatres = isInTheatres(item);
   const imdbNum = item.imdb_rating ? parseFloat(item.imdb_rating) : null;
   const rtNum = item.rotten_tomatoes
     ? parseFloat(item.rotten_tomatoes.replace("%", ""))
@@ -40,7 +42,9 @@ export default function PosterTile({
         <Link
           href={`/${item.media_type}/${item.id}`}
           className="block h-full w-full cursor-pointer focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-[-2px]"
-          aria-label={item.title}
+          aria-label={
+            inTheatres ? `${item.title}, in theatres now` : item.title
+          }
         >
           <Poster
             path={item.poster_path}
@@ -50,6 +54,7 @@ export default function PosterTile({
             className="transition-opacity duration-short group-hover:opacity-90"
           />
         </Link>
+        {inTheatres && <TheatreBadge className="absolute top-2 left-2 z-10" />}
         <div className="absolute top-2 right-2 z-20">
           <WatchlistButton item={item} />
         </div>

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Request, Response } from "express";
+import type { EnrichedMedia } from "../types/index.js";
 
 vi.mock("../cache/index.js", () => ({
   get: vi.fn(async () => undefined),
@@ -12,6 +13,7 @@ vi.mock("../cache/index.js", () => ({
     details: (type: string, id: number) => `details:${type}:${id}`,
     detailsByTitle: (title: string, year?: string, mediaType?: string) =>
       `details:title:${title}:${year ?? ""}:${mediaType ?? ""}`,
+    similarById: (type: string, id: number) => `similar:v2:${type}:${id}`,
     similar: (type: string, title: string, year?: string) =>
       `similar:${type}:${title.toLowerCase().trim()}:${year ?? ""}`,
   },
@@ -32,6 +34,17 @@ vi.mock("../services/tmdbService.js", () => ({
   getNativeTmdbRecommendations: vi.fn(async () => []),
   enrichWithDeepData: vi.fn(async (items: unknown[]) => items),
   searchTmdbDirect: vi.fn(async () => []),
+  searchTmdbDirectDetailed: vi.fn(async () => ({
+    results: [],
+    people: [],
+    hasTitleMatch: false,
+  })),
+  fetchSuggestions: vi.fn(async () => []),
+  titleSimilarity: vi.fn(() => 0),
+  splitTrailingYear: vi.fn((text: string) => ({ text, year: null })),
+  fetchTmdbRecommendationsById: vi.fn(async () => []),
+  resolveKeywordIds: vi.fn(async () => []),
+  normalizeTitle: (value: string) => value.toLowerCase(),
   fetchWatchProviders: vi.fn(async () => []),
   fetchRecommendPool: vi.fn(async () => []),
 }));
@@ -56,15 +69,26 @@ import {
   callGroqWithFallback,
   callGroqBrowserSearch,
   callGroqSimilar,
+  callGroqRecommend,
 } from "../services/aiService.js";
 import {
   fetchEnrichedData,
   getNativeTmdbRecommendations,
   searchTmdbDirect,
+  titleSimilarity,
+  searchTmdbDirectDetailed,
+  fetchRecommendPool,
+  fetchTmdbRecommendationsById,
 } from "../services/tmdbService.js";
 import { semanticSearchByQuery } from "../services/embeddingService.js";
 import * as cache from "../cache/index.js";
-import { findMovies, directSearch, getSimilar } from "./searchController.js";
+import {
+  findMovies,
+  directSearch,
+  getSimilar,
+  isGenericBrowsingQuery,
+  isLikelyTitleQuery,
+} from "./searchController.js";
 
 function createMockRes() {
   const headers = new Map<string, string>();
@@ -259,8 +283,6 @@ describe("searchController directSearch", () => {
   });
 
   it("does not cache empty direct search results", async () => {
-    vi.mocked(searchTmdbDirect).mockResolvedValueOnce([]);
-
     const req = {
       body: { query: "unknown title xyz" },
       user: null,
@@ -270,7 +292,7 @@ describe("searchController directSearch", () => {
     await directSearch(req as any, res as unknown as Response);
 
     expect(cache.set).not.toHaveBeenCalled();
-    expect(res.payload).toEqual({ movies: [] });
+    expect(res.payload).toEqual({ movies: [], people: [] });
   });
 
   it("returns cached response on direct search cache hit", async () => {
@@ -287,7 +309,7 @@ describe("searchController directSearch", () => {
 
     await directSearch(req as any, res as unknown as Response);
 
-    expect(searchTmdbDirect).not.toHaveBeenCalled();
+    expect(searchTmdbDirectDetailed).not.toHaveBeenCalled();
     expect(res.headers.get("x-resolved-by")).toBe("cache");
     expect(res.payload).toEqual(cachedPayload);
   });
@@ -366,5 +388,152 @@ describe("searchController getSimilar", () => {
       }),
       86400
     );
+  });
+});
+
+describe("query routing heuristics", () => {
+  it.each(["Inception", "Dune 2021", "Parasite"])(
+    "treats %j as a title",
+    (query) => {
+      expect(isLikelyTitleQuery(query)).toBe(true);
+    }
+  );
+
+  it.each([
+    "man who forgets everything every day",
+    "girl stuck in a time loop",
+    "story about a heist",
+  ])("treats %j as a description", (query) => {
+    expect(isLikelyTitleQuery(query)).toBe(false);
+  });
+
+  it("matches plot words as whole words only", () => {
+    // "germany" contains "man", "whose" contains "who"
+    expect(isLikelyTitleQuery("Germany Year Zero")).toBe(true);
+    expect(isGenericBrowsingQuery("aboutface movies")).toBe(true);
+  });
+});
+
+describe("findMovies title probe", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("routes a title containing plot words to the title fast path", async () => {
+    vi.mocked(searchTmdbDirect).mockResolvedValueOnce([
+      { id: 1726, title: "Iron Man", media_type: "movie" } as never,
+    ]);
+    vi.mocked(titleSimilarity).mockReturnValue(1);
+
+    const req = {
+      body: { description: "Iron Man", mode: "ai" },
+      user: null,
+    } as unknown as Request;
+    const res = createMockRes();
+    await findMovies(req as any, res as unknown as Response);
+
+    expect(res.headers.get("x-resolved-by")).toBe("title");
+    expect(callGroqWithFallback).not.toHaveBeenCalled();
+    expect(searchTmdbDirect).toHaveBeenCalledTimes(1);
+    vi.mocked(titleSimilarity).mockReturnValue(0);
+  });
+});
+
+describe("findMovies recommend mode", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("maps LLM picks back to pool items by index, with reasons", async () => {
+    vi.mocked(extractStructuredParams).mockResolvedValueOnce({
+      language: null,
+      genres: ["comedy"],
+      actors: [],
+      directors: [],
+      plot_keywords: null,
+      mood_tags: [],
+      media_types: ["movie"],
+      era: null,
+      is_generic: true,
+    });
+    const pool = [1, 2, 3].map((id) => ({
+      id,
+      title: `Comedy ${String.fromCharCode(64 + id)}`,
+      media_type: "movie",
+      release_date: `${2000 + id}-01-01`,
+      overview: "",
+      vote_average: 7,
+    }));
+    vi.mocked(fetchRecommendPool).mockResolvedValue(pool as never);
+    vi.mocked(callGroqRecommend).mockResolvedValueOnce([
+      { index: 2, reason: "A warm, silly road trip" },
+    ]);
+
+    const req = {
+      body: { description: "something funny", mode: "recommend" },
+      user: null,
+    } as unknown as Request;
+    const res = createMockRes();
+    await findMovies(req as any, res as unknown as Response);
+
+    const movies = (res.payload as { movies: EnrichedMedia[] }).movies;
+    expect(res.headers.get("x-resolved-by")).toBe("recommend");
+    expect(movies[0]).toMatchObject({
+      id: 3,
+      match_reason: "A warm, silly road trip",
+    });
+    expect(movies.map((m) => m.id).sort()).toEqual([1, 2, 3]);
+    expect(fetchEnrichedData).not.toHaveBeenCalled();
+    vi.mocked(fetchRecommendPool).mockResolvedValue([]);
+  });
+});
+
+describe("getSimilar by id", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("uses TMDB recommendations by id and skips the title search", async () => {
+    vi.mocked(fetchTmdbRecommendationsById).mockImplementation(
+      async (_id, _type, source = "recommendations") =>
+        source === "recommendations"
+          ? ([
+              {
+                id: 2,
+                title: "Interstellar",
+                media_type: "movie",
+                release_date: "2014-11-05",
+                genres: ["Sci-Fi"],
+                original_language: "en",
+                vote_count: 30000,
+                vote_average: 8.4,
+              },
+            ] as never)
+          : []
+    );
+
+    const req = {
+      body: {
+        id: 27205,
+        title: "Inception",
+        media_type: "movie",
+        genres: ["Science Fiction"],
+        original_language: "en",
+      },
+    } as unknown as Request;
+    const res = createMockRes();
+    await getSimilar(req as any, res as unknown as Response);
+
+    expect(
+      (res.payload as { similar: EnrichedMedia[] }).similar.map((s) => s.id)
+    ).toEqual([2]);
+    expect(getNativeTmdbRecommendations).not.toHaveBeenCalled();
+    expect(callGroqSimilar).not.toHaveBeenCalled();
+    expect(cache.set).toHaveBeenCalledWith(
+      "similar:v2:movie:27205",
+      expect.anything(),
+      86_400
+    );
+    vi.mocked(fetchTmdbRecommendationsById).mockResolvedValue([]);
   });
 });

@@ -32,9 +32,11 @@ export const CacheKeys = {
   trending: (shelf: string) => `trending:${shelf}`,
   trendingPrefix: "trending:",
   search: (mode: string, description: string) =>
-    `search:${mode}:${description.toLowerCase().trim()}`,
+    // v2: recommend answers became 12 index-ranked titles with reasons.
+    `search:${mode === "recommend" ? "recommend:v2" : mode}:${description.toLowerCase().trim()}`,
   searchPrefix: "search:",
-  directSearch: (query: string) => `directSearch:${query.toLowerCase().trim()}`,
+  directSearch: (query: string) =>
+    `directSearch:v2:${query.toLowerCase().trim()}`,
   details: (mediaType: string, id: number) => `details:${mediaType}:${id}`,
   detailsByTitle: (
     title: string,
@@ -48,7 +50,27 @@ export const CacheKeys = {
   forYouPrefix: "forYou:",
   similar: (mediaType: string, title: string, year?: string) =>
     `similar:${mediaType}:${title.toLowerCase().trim()}:${year ?? ""}`,
+  similarById: (mediaType: string, id: number) =>
+    `similar:v2:${mediaType}:${id}`,
+  nowPlaying: (regions: string) => `nowPlaying:${regions}`,
+  browse: (slug: string, filters: object) =>
+    `browse:${slug}:${stableStringify(filters)}`,
+  browsePrefix: "browse:",
+  person: (id: number, role: string) => `person:${id}:${role}`,
+  personLookup: (name: string, role: string) =>
+    `personLookup:${name.toLowerCase().trim()}:${role}`,
+  personDetect: (candidate: string) =>
+    `personDetect:${candidate.toLowerCase().trim()}`,
+  suggest: (query: string) => `suggest:${query.toLowerCase().trim()}`,
 } as const;
+
+/** JSON with sorted keys and undefined values dropped, so equal objects share a key. */
+function stableStringify(value: object): string {
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => a.localeCompare(b));
+  return JSON.stringify(Object.fromEntries(entries));
+}
 
 /**
  * Cache-aside read. Returns only *fresh* entries.
