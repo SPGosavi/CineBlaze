@@ -15,9 +15,12 @@ import {
   getNativeTmdbRecommendations,
   enrichWithDeepData,
   searchTmdbDirect,
+  searchTmdbDirectDetailed,
+  fetchSuggestions,
   fetchWatchProviders,
   fetchRecommendPool,
 } from "../services/tmdbService.js";
+import { getPerson } from "../services/personService.js";
 import {
   indexMediaEmbeddings,
   semanticSearchByQuery,
@@ -43,6 +46,9 @@ import {
   MediaType,
   DirectSearchRequest,
   SearchSelectionRequest,
+  PersonRole,
+  PersonSummary,
+  SuggestResponse,
 } from "../types/index.js";
 import { AI_SIMILAR_ENABLED } from "../config.js";
 import { childLogger } from "../utils/logger.js";
@@ -378,12 +384,45 @@ export const directSearch = async (
   }
 
   const startedAt = Date.now();
-  const directResults = await searchTmdbDirect(query);
-  const enriched = await enrichWithDeepData(directResults);
+  const detailed = await searchTmdbDirectDetailed(query);
+  let titles = detailed.results;
+  const topPerson = detailed.people[0];
+
+  // "christopher nolan" names a person, not a title: show their work rather
+  // than the handful of titles that happen to share words with the name.
+  if (topPerson && topPerson.similarity >= 0.9 && !detailed.hasTitleMatch) {
+    try {
+      const role = DEPARTMENT_ROLE[topPerson.department] ?? undefined;
+      const person = await getPerson(topPerson.id, role);
+      if (person && person.filmography.length > 0) {
+        titles = [...person.filmography]
+          .filter((entry) => entry.release_date)
+          .sort((a, b) => b.popularity - a.popularity)
+          .slice(0, 20);
+      }
+    } catch (error) {
+      log.debug(
+        { err: String(error) },
+        "Person filmography fill failed; keeping title results"
+      );
+    }
+  }
+
+  const enriched = await enrichWithDeepData(titles, 10);
+  const people: PersonSummary[] = detailed.people.map(
+    ({ id, name, profile_path, department, known_for }) => ({
+      id,
+      name,
+      profile_path,
+      department,
+      known_for,
+    })
+  );
+  const response: MoviesResponse = { movies: enriched, people };
 
   // Avoid caching empty results so transient misses do not stick across retries.
   if (enriched.length > 0) {
-    await cache.set(cacheKey, { movies: enriched }, 3600);
+    await cache.set(cacheKey, response, 3600);
   }
 
   void recordSearch({
@@ -395,7 +434,33 @@ export const directSearch = async (
   });
 
   res.setHeader("X-Resolved-By", "title");
-  res.json({ movies: enriched });
+  res.json(response);
+};
+
+const DEPARTMENT_ROLE: Record<string, PersonRole> = {
+  Directing: "directing",
+  Acting: "acting",
+  Writing: "writing",
+  Production: "producing",
+};
+
+/** `GET /api/suggest?q=` — typeahead for the "Find a title" box. */
+export const getSuggestions = async (
+  _req: Request,
+  res: Response
+): Promise<void> => {
+  const { q } = res.locals.query as { q: string };
+  try {
+    const { value } = await cache.remember<SuggestResponse>(
+      CacheKeys.suggest(q),
+      3600,
+      async () => ({ suggestions: await fetchSuggestions(q) })
+    );
+    res.json(value);
+  } catch (error) {
+    log.debug({ err: String(error) }, "Suggestions failed");
+    res.json({ suggestions: [] } satisfies SuggestResponse);
+  }
 };
 
 export const submitSearchSelection = async (

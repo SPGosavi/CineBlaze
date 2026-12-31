@@ -9,6 +9,7 @@ import {
   findMovies,
   directSearch,
   getSimilar,
+  getSuggestions,
   getMediaById,
   getMediaDetails,
   getMediaExtras,
@@ -34,6 +35,7 @@ import {
   personLookupQuerySchema,
   personParamsSchema,
   personQuerySchema,
+  suggestQuerySchema,
   findMoviesSchema,
   directSearchSchema,
   getSimilarSchema,
@@ -45,7 +47,11 @@ import {
   trendingPlatformParamsSchema,
   webVitalsSchema,
 } from "../middleware/validate.js";
-import { RATE_LIMIT_AI_PER_HOUR, RATE_LIMIT_TMDB_PER_HOUR } from "../config.js";
+import {
+  RATE_LIMIT_AI_PER_HOUR,
+  RATE_LIMIT_SUGGEST_PER_HOUR,
+  RATE_LIMIT_TMDB_PER_HOUR,
+} from "../config.js";
 import { logger } from "../utils/logger.js";
 
 const router: Router = express.Router();
@@ -69,6 +75,14 @@ const tmdbLimiter = rateLimit({
   capacity: RATE_LIMIT_TMDB_PER_HOUR,
   windowSeconds: 3_600,
   message: "Too many lookups this hour. Please try again shortly.",
+});
+
+/** Typeahead fires on every pause in typing, so it gets a larger bucket. */
+const suggestLimiter = rateLimit({
+  name: "suggest",
+  capacity: RATE_LIMIT_SUGGEST_PER_HOUR,
+  windowSeconds: 3_600,
+  message: "Too many suggestions requested. Please try again shortly.",
 });
 
 // ─── Trending ───────────────────────────────────────────────────────────────
@@ -128,6 +142,12 @@ router.post(
   tmdbLimiter,
   validateBody(directSearchSchema),
   directSearch
+);
+router.get(
+  "/suggest",
+  suggestLimiter,
+  validateQuery(suggestQuerySchema),
+  getSuggestions
 );
 router.post(
   "/get-similar",

@@ -9,6 +9,7 @@ import type {
   PersonLookupResponse,
   PersonResponse,
   PersonRole,
+  PersonSummary,
   SimilarResponse,
   TrendingResponse,
 } from "@cineblaze/shared";
@@ -309,4 +310,25 @@ export async function findMovies(
   );
 
   return narrow(result, (data) => data.movies ?? []);
+}
+
+/**
+ * Direct ("Find a title") search with the people strip. An answer with no
+ * titles but a matching person is still worth rendering, so only a response
+ * with neither counts as empty.
+ */
+export async function directSearchWithPeople(
+  query: string
+): Promise<FetchResult<{ movies: EnrichedMedia[]; people: PersonSummary[] }>> {
+  const result = await post<MoviesResponse>(
+    "/api/direct-search",
+    { query },
+    { cache: "no-store", timeoutMs: DEFAULT_REQUEST_TIMEOUT }
+  );
+  if (result.status !== "ok") return result;
+  const movies = result.data.movies ?? [];
+  const people = result.data.people ?? [];
+  return movies.length > 0 || people.length > 0
+    ? { status: "ok", data: { movies, people } }
+    : { status: "empty" };
 }

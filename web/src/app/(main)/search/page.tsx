@@ -1,17 +1,18 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import Image from "next/image";
-import { findMovies } from "@/lib/server-api";
+import { directSearchWithPeople, findMovies } from "@/lib/server-api";
 import { SearchMode, isSearchMode } from "@cineblaze/shared";
 import { sanitizeMediaList } from "@/lib/sanitize";
 import SearchBar from "@/components/search/SearchBar";
 import SearchRefinements from "@/components/search/SearchRefinements";
+import PeopleStrip from "@/components/search/PeopleStrip";
 import MediaCard from "@/components/media/MediaCard";
 import { MediaGridSkeleton } from "@/components/ui/Skeleton";
 import { EmptyResults, FailedToLoad } from "@/components/ui/StatePanels";
 import Label from "@/components/ui/Label";
 import Figure from "@/components/ui/Figure";
-import type { SanitizedMedia } from "@cineblaze/shared";
+import type { PersonSummary, SanitizedMedia } from "@cineblaze/shared";
 
 function parseRefinements(param: string | string[] | undefined): string[] {
   const values = Array.isArray(param) ? param : param ? [param] : [];
@@ -87,20 +88,31 @@ async function SearchResults({
   mode: SearchMode;
   refinements: string[];
 }) {
-  const result = await findMovies(effectiveQuery, mode);
+  let movies: Parameters<typeof sanitizeMediaList>[0];
+  let people: PersonSummary[] = [];
 
-  if (result.status === "failed") {
-    return <FailedToLoad what="those results" reason={result.reason} />;
+  if (mode === "direct") {
+    const result = await directSearchWithPeople(effectiveQuery);
+    if (result.status === "failed") {
+      return <FailedToLoad what="those results" reason={result.reason} />;
+    }
+    if (result.status === "empty") return <EmptyResults query={query} />;
+    movies = result.data.movies;
+    people = result.data.people;
+  } else {
+    const result = await findMovies(effectiveQuery, mode);
+    if (result.status === "failed") {
+      return <FailedToLoad what="those results" reason={result.reason} />;
+    }
+    if (result.status === "empty") return <EmptyResults query={query} />;
+    movies = result.data;
   }
 
-  if (result.status === "empty") {
-    return <EmptyResults query={query} />;
-  }
-
-  const items = sanitizeMediaList(result.data);
+  const items = sanitizeMediaList(movies);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
+      <PeopleStrip people={people} />
       <div className="flex items-baseline justify-between border-b border-rule pb-2">
         <p className="font-body text-sm text-muted">
           <Figure

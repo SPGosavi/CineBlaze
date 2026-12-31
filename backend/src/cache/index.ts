@@ -34,7 +34,8 @@ export const CacheKeys = {
   search: (mode: string, description: string) =>
     `search:${mode}:${description.toLowerCase().trim()}`,
   searchPrefix: "search:",
-  directSearch: (query: string) => `directSearch:${query.toLowerCase().trim()}`,
+  directSearch: (query: string) =>
+    `directSearch:v2:${query.toLowerCase().trim()}`,
   details: (mediaType: string, id: number) => `details:${mediaType}:${id}`,
   detailsByTitle: (
     title: string,

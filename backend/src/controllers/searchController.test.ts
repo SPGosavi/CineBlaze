@@ -32,6 +32,13 @@ vi.mock("../services/tmdbService.js", () => ({
   getNativeTmdbRecommendations: vi.fn(async () => []),
   enrichWithDeepData: vi.fn(async (items: unknown[]) => items),
   searchTmdbDirect: vi.fn(async () => []),
+  searchTmdbDirectDetailed: vi.fn(async () => ({
+    results: [],
+    people: [],
+    hasTitleMatch: false,
+  })),
+  fetchSuggestions: vi.fn(async () => []),
+  titleSimilarity: vi.fn(() => 0),
   fetchWatchProviders: vi.fn(async () => []),
   fetchRecommendPool: vi.fn(async () => []),
 }));
@@ -61,6 +68,7 @@ import {
   fetchEnrichedData,
   getNativeTmdbRecommendations,
   searchTmdbDirect,
+  searchTmdbDirectDetailed,
 } from "../services/tmdbService.js";
 import { semanticSearchByQuery } from "../services/embeddingService.js";
 import * as cache from "../cache/index.js";
@@ -259,8 +267,6 @@ describe("searchController directSearch", () => {
   });
 
   it("does not cache empty direct search results", async () => {
-    vi.mocked(searchTmdbDirect).mockResolvedValueOnce([]);
-
     const req = {
       body: { query: "unknown title xyz" },
       user: null,
@@ -270,7 +276,7 @@ describe("searchController directSearch", () => {
     await directSearch(req as any, res as unknown as Response);
 
     expect(cache.set).not.toHaveBeenCalled();
-    expect(res.payload).toEqual({ movies: [] });
+    expect(res.payload).toEqual({ movies: [], people: [] });
   });
 
   it("returns cached response on direct search cache hit", async () => {
@@ -287,7 +293,7 @@ describe("searchController directSearch", () => {
 
     await directSearch(req as any, res as unknown as Response);
 
-    expect(searchTmdbDirect).not.toHaveBeenCalled();
+    expect(searchTmdbDirectDetailed).not.toHaveBeenCalled();
     expect(res.headers.get("x-resolved-by")).toBe("cache");
     expect(res.payload).toEqual(cachedPayload);
   });

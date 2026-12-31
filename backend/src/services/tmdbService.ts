@@ -18,8 +18,10 @@ import {
   EnrichedMedia,
   PartialEnrichedMedia,
   PersonRef,
+  Suggestion,
   TmdbRawResult,
   TmdbPaginatedResponse,
+  TmdbPersonResult,
   TmdbDetailResponse,
   TmdbWatchProvidersResponse,
   OmdbResponse,
@@ -284,103 +286,300 @@ function buildDirectSearchFallbackQueries(searchQuery: string): string[] {
   return candidates.slice(0, 5);
 }
 
-export async function searchTmdbDirect(
+/** Lower-case, accent-free, punctuation-free, without a leading "the". */
+export function normalizeTitle(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^the /, "");
+}
+
+/** Pulls a trailing "2021" or "(2021)" off a query. */
+export function splitTrailingYear(query: string): {
+  text: string;
+  year: string | null;
+} {
+  const match = /^(.+?)\s*\(?((?:19|20)\d{2})\)?\s*$/.exec(query.trim());
+  if (!match) return { text: query.trim(), year: null };
+  return { text: match[1].trim(), year: match[2] };
+}
+
+/**
+ * Scores direct-search candidates so the title the user typed wins over a
+ * merely popular partial match, while popularity still breaks ties between
+ * similar titles (e.g. remakes).
+ */
+export function scoreDirectResult(
+  query: string,
+  item: TmdbRawResult,
+  preferredType: MediaType | null = null
+): number {
+  const q = normalizeTitle(query);
+  const title = item.title || item.name || "";
+  const original = item.original_title || item.original_name || "";
+  const nt = normalizeTitle(title);
+  const no = normalizeTitle(original);
+
+  const similarity = Math.max(
+    titleSimilarity(query, title),
+    titleSimilarity(query, original)
+  );
+  const exact = q && (nt === q || no === q) ? 1 : 0;
+  const prefix = q && (nt.startsWith(q) || no.startsWith(q)) ? 1 : 0;
+
+  return (
+    3.0 * similarity +
+    1.5 * exact +
+    0.8 * prefix +
+    0.35 * Math.log10(1 + (item.vote_count ?? 0)) +
+    0.25 * Math.log10(1 + (item.popularity ?? 0)) -
+    (item.poster_path ? 0 : 1) +
+    (preferredType && item.media_type === preferredType ? 0.5 : 0)
+  );
+}
+
+export interface DirectSearchPerson {
+  id: number;
+  name: string;
+  profile_path: string | null;
+  department: string;
+  known_for: string[];
+  popularity: number;
+  similarity: number;
+}
+
+export interface DirectSearchResult {
+  results: BasicTmdbResult[];
+  people: DirectSearchPerson[];
+  /** True when some title matched the query exactly or as a prefix. */
+  hasTitleMatch: boolean;
+}
+
+const DIRECT_RESULT_LIMIT = 20;
+
+/**
+ * Title search for the "Find a title" mode and the AI fast paths.
+ *
+ * - A trailing year ("dune 2021") switches to year-filtered movie/TV search.
+ * - Two pages of /search/multi are re-ranked by `scoreDirectResult` rather
+ *   than kept in TMDB's order.
+ * - Person hits come back separately so the UI can show a people strip.
+ * - The spelling-relaxation fallback runs only when nothing matched.
+ */
+export async function searchTmdbDirectDetailed(
   query: string
-): Promise<BasicTmdbResult[]> {
-  try {
-    const normalizedInput = query.trim().replace(/\s+/g, " ");
-    log.debug(`[TMDB] Direct Search for: "${normalizedInput}"`);
+): Promise<DirectSearchResult> {
+  const normalizedInput = query.trim().replace(/\s+/g, " ");
+  log.debug(`[TMDB] Direct Search for: "${normalizedInput}"`);
 
-    // Strip generic suffixes/prefixes that confuse TMDB search
-    let cleanedQuery = normalizedInput
-      .replace(/\b(movies?|films?|shows?|series)\b/gi, "")
-      .trim();
+  // Strip generic suffixes/prefixes that confuse TMDB search, remembering
+  // whether the user hinted at a media type.
+  const preferredType: MediaType | null = /\b(series|shows?|tv)\b/i.test(
+    normalizedInput
+  )
+    ? "tv"
+    : /\b(movies?|films?)\b/i.test(normalizedInput)
+      ? "movie"
+      : null;
+  let searchQuery = normalizedInput
+    .replace(/\b(movies?|films?|shows?|series)\b/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!searchQuery) searchQuery = normalizedInput;
 
-    if (!cleanedQuery) cleanedQuery = normalizedInput; // safety fallback
+  const { text, year } = splitTrailingYear(searchQuery);
+  const rankingQuery = year ? text : searchQuery;
 
-    const searchQuery =
-      cleanedQuery !== normalizedInput ? cleanedQuery : normalizedInput;
+  const buildMultiUrl = (q: string, page = 1) =>
+    `https://api.themoviedb.org/3/search/multi?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(q)}&language=en-US&include_adult=false&page=${page}`;
 
-    if (cleanedQuery !== normalizedInput) {
-      log.debug(
-        `[TMDB] Cleaned query: "${normalizedInput}" → "${searchQuery}"`
+  let raw: TmdbRawResult[] = [];
+
+  if (year) {
+    const [movies, tv] = await Promise.allSettled([
+      fetchTmdb(
+        `https://api.themoviedb.org/3/search/movie?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(text)}&primary_release_year=${year}&language=en-US&include_adult=false&page=1`
+      ),
+      fetchTmdb(
+        `https://api.themoviedb.org/3/search/tv?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(text)}&first_air_date_year=${year}&language=en-US&include_adult=false&page=1`
+      ),
+    ]);
+    if (movies.status === "fulfilled") {
+      raw.push(
+        ...(movies.value.results ?? []).map((m) => ({
+          ...m,
+          media_type: "movie",
+        }))
       );
     }
+    if (tv.status === "fulfilled") {
+      raw.push(
+        ...(tv.value.results ?? []).map((t) => ({ ...t, media_type: "tv" }))
+      );
+    }
+  }
 
-    const buildMultiUrl = (q: string) =>
-      `https://api.themoviedb.org/3/search/multi?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(q)}&language=en-US&page=1`;
+  // Not a year query, or the year filter found nothing: plain multi search.
+  if (raw.length === 0) {
+    const first = await fetchTmdb(buildMultiUrl(searchQuery));
+    raw = [...(first.results ?? [])];
+    if ((first.results?.length ?? 0) >= 20 && (first.total_pages ?? 1) > 1) {
+      try {
+        const second = await fetchTmdb(buildMultiUrl(searchQuery, 2));
+        raw.push(...(second.results ?? []));
+      } catch {
+        // Page two is a bonus; page one is already a usable answer.
+      }
+    }
 
-    const data = await fetchTmdb(buildMultiUrl(searchQuery));
-    let combined = extractMediaFromMultiResults(data.results);
-
-    // Case-insensitivity fallback: if the raw query returned nothing and differs
-    // from Title Case (e.g. "how i met your mother"), retry with Title Case.
-    if (combined.length === 0) {
+    // Case-insensitivity fallback: if the raw query returned nothing and
+    // differs from Title Case (e.g. "how i met your mother"), retry.
+    if (raw.length === 0) {
       const titleCased = toTitleCase(searchQuery);
       if (titleCased !== searchQuery) {
         log.debug(
           `[TMDB] Retrying direct search with Title Case: "${titleCased}"`
         );
-        const titleData = await fetchTmdb(buildMultiUrl(titleCased));
-        combined = extractMediaFromMultiResults(titleData.results);
+        raw = [...((await fetchTmdb(buildMultiUrl(titleCased))).results ?? [])];
       }
     }
+  }
 
-    // Spelling / transliteration relaxation fallback:
-    // Query sub-phrases / prefixes and rank candidates against the full query.
-    if (combined.length === 0) {
-      const fallbackQueries = buildDirectSearchFallbackQueries(searchQuery);
-      const fuzzyCandidates: ScoredTmdbResult[] = [];
+  const people: DirectSearchPerson[] = raw
+    .filter((item) => item.media_type === "person")
+    .map((item) => {
+      const person = item as unknown as TmdbPersonResult;
+      return {
+        id: person.id,
+        name: person.name,
+        profile_path: person.profile_path ?? null,
+        department: person.known_for_department ?? "",
+        known_for: (person.known_for ?? [])
+          .map((k) => k.title || k.name || "")
+          .filter(Boolean)
+          .slice(0, 3),
+        popularity: person.popularity ?? 0,
+        similarity: titleSimilarity(rankingQuery, person.name),
+      };
+    })
+    .filter((p) => p.similarity >= 0.8)
+    .sort((a, b) => b.similarity - a.similarity || b.popularity - a.popularity)
+    .slice(0, 3);
 
-      for (const subQuery of fallbackQueries) {
-        log.debug(`[TMDB] Direct search spelling fallback: "${subQuery}"`);
-        const subData = await fetchTmdb(buildMultiUrl(subQuery));
-        const subResults = extractMediaFromMultiResults(subData.results);
+  let combined = extractMediaFromMultiResults(raw);
 
-        for (const item of subResults) {
-          const t = item.title || item.name || "";
-          const ot = item.original_title || item.original_name || "";
-          const score = Math.max(
-            calculateSimilarity(searchQuery, t),
-            calculateSimilarity(searchQuery, ot)
-          );
-          if (score >= 0.55) {
-            fuzzyCandidates.push({
-              ...item,
-              _similarityScore: score,
-            });
-          }
-        }
-      }
+  // Spelling / transliteration relaxation fallback:
+  // Query sub-phrases / prefixes and rank candidates against the full query.
+  if (combined.length === 0) {
+    const fallbackQueries = buildDirectSearchFallbackQueries(rankingQuery);
+    const fuzzyCandidates: TmdbRawResult[] = [];
 
-      if (fuzzyCandidates.length > 0) {
-        fuzzyCandidates.sort((a, b) => {
-          if (b._similarityScore !== a._similarityScore) {
-            return b._similarityScore - a._similarityScore;
-          }
-          return (b.vote_average || 0) - (a.vote_average || 0);
-        });
-        combined = fuzzyCandidates;
+    for (const subQuery of fallbackQueries) {
+      log.debug(`[TMDB] Direct search spelling fallback: "${subQuery}"`);
+      const subData = await fetchTmdb(buildMultiUrl(subQuery));
+      for (const item of extractMediaFromMultiResults(subData.results)) {
+        const score = Math.max(
+          calculateSimilarity(rankingQuery, item.title || item.name || ""),
+          calculateSimilarity(
+            rankingQuery,
+            item.original_title || item.original_name || ""
+          )
+        );
+        if (score >= 0.55) fuzzyCandidates.push(item);
       }
     }
+    combined = fuzzyCandidates;
+  }
 
-    // De-duplicate by ID
-    const seen = new Set();
-    const unique = combined.filter((item) => {
-      if (!item.id) return false;
-      const duplicate = seen.has(item.id);
-      seen.add(item.id);
-      return !duplicate;
-    });
+  // De-duplicate by media type + id.
+  const seen = new Set<string>();
+  const unique = combined.filter((item) => {
+    if (!item.id) return false;
+    const key = `${item.media_type}:${item.id}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 
-    return unique
-      .slice(0, 10)
+  const ranked = unique
+    .map((item) => ({
+      item,
+      score: scoreDirectResult(rankingQuery, item, preferredType),
+    }))
+    .sort((a, b) => b.score - a.score)
+    .map(({ item }) => item);
+
+  const q = normalizeTitle(rankingQuery);
+  const hasTitleMatch = ranked.some((item) => {
+    const t = normalizeTitle(item.title || item.name || "");
+    const o = normalizeTitle(item.original_title || item.original_name || "");
+    return Boolean(q) && (t === q || o === q || t.startsWith(q));
+  });
+
+  return {
+    results: ranked
+      .slice(0, DIRECT_RESULT_LIMIT)
       .map((item) => formatTmdbResult(item, item.media_type as MediaType))
-      .filter((item): item is BasicTmdbResult => item !== null);
+      .filter((item): item is BasicTmdbResult => item !== null),
+    people,
+    hasTitleMatch,
+  };
+}
+
+export async function searchTmdbDirect(
+  query: string
+): Promise<BasicTmdbResult[]> {
+  try {
+    return (await searchTmdbDirectDetailed(query)).results;
   } catch (e) {
     log.error({ err: String(e) }, "Direct Search Failed:");
     throw e;
   }
+}
+
+/**
+ * Lightweight typeahead: one /search/multi page, no enrichment. Titles are
+ * ranked like direct search; up to two matching people are appended.
+ */
+export async function fetchSuggestions(query: string): Promise<Suggestion[]> {
+  const data = await fetchTmdb(
+    `https://api.themoviedb.org/3/search/multi?api_key=${TMDB_API_KEY}&query=${encodeURIComponent(query)}&language=en-US&include_adult=false&page=1`
+  );
+  const results = data.results ?? [];
+
+  const titles: Suggestion[] = results
+    .filter((item) => item.media_type === "movie" || item.media_type === "tv")
+    .map((item) => ({ item, score: scoreDirectResult(query, item) }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 6)
+    .map(({ item }) => ({
+      kind: "title" as const,
+      id: item.id,
+      media_type: item.media_type as MediaType,
+      title: item.title || item.name || "",
+      year: (item.release_date || item.first_air_date || "").slice(0, 4),
+      poster_path: item.poster_path || null,
+    }));
+
+  const people: Suggestion[] = results
+    .filter((item) => item.media_type === "person")
+    .map((item) => item as unknown as TmdbPersonResult)
+    .filter((p) => titleSimilarity(query, p.name) >= 0.6)
+    .slice(0, 2)
+    .map((p) => ({
+      kind: "person" as const,
+      id: p.id,
+      name: p.name,
+      profile_path: p.profile_path ?? null,
+      department: p.known_for_department ?? "",
+    }));
+
+  // Six entries total, keeping at least the people that matched.
+  return [...titles.slice(0, 6 - people.length), ...people];
 }
 
 export async function fetchRecommendPool(
