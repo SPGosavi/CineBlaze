@@ -47,6 +47,11 @@
    - Search result re-ranking incorporates historical user click and watchlist interactions to continually boost search relevance.
 5. **Fail-Open Graceful Degradation**:
    - Every infrastructure dependency (Redis, PostgreSQL, Firebase Auth, Sentry, internal secret) is independently optional. If any backing service goes offline, the system degrades seamlessly without crashing or blocking core search.
+6. **Browse, People & Discovery**:
+   - Clickable genres open `/genre/[slug]` with decade, language and IMDb/TMDB/Rotten Tomatoes rating filters; director and creator names open `/person/[id]` with the full filmography.
+   - "In theatres" badges from TMDB `now_playing`, a Popular anime shelf, a typeahead for title search, and a browser-local "Recently viewed" shelf.
+7. **One LLM Call per Search**:
+   - Title probes, people detection, exclusions ("not horror"), runtime ("under 2 hours"), platforms ("on netflix") and year ranges ("after 2015") are parsed without a model. The identification call returns a confidence and a one-line reason per title, and recommendations rank TMDB pool indices instead of re-searching titles.
 
 ---
 

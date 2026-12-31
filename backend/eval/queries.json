@@ -152,5 +152,85 @@
     "mode": "recommend",
     "expected": { "titles": ["Ratsasan", "Vikram Vedha", "Thani Oruvan"] },
     "tags": ["conversational", "recommend", "regional", "tamil"]
+  },
+  {
+    "id": "ai-title-toy-story",
+    "query": "Toy Story",
+    "mode": "ai",
+    "expected": { "tmdbIds": [862], "titles": ["Toy Story"] },
+    "tags": ["title", "plot-word", "fast-path"]
+  },
+  {
+    "id": "ai-title-iron-man",
+    "query": "Iron Man",
+    "mode": "ai",
+    "expected": { "tmdbIds": [1726], "titles": ["Iron Man"] },
+    "tags": ["title", "plot-word", "fast-path"]
+  },
+  {
+    "id": "ai-title-gone-girl",
+    "query": "Gone Girl",
+    "mode": "ai",
+    "expected": { "tmdbIds": [210577], "titles": ["Gone Girl"] },
+    "tags": ["title", "plot-word", "fast-path"]
+  },
+  {
+    "id": "director-nolan-dreams",
+    "query": "nolan movie about dreams",
+    "mode": "ai",
+    "expected": { "tmdbIds": [27205], "titles": ["Inception"] },
+    "tags": ["director", "plot", "english"]
+  },
+  {
+    "id": "actor-gosling-getaway-driver",
+    "query": "ryan gosling movie where he is a stunt driver and getaway driver at night",
+    "mode": "ai",
+    "expected": { "tmdbIds": [64690], "titles": ["Drive"] },
+    "tags": ["actor", "plot", "english"]
+  },
+  {
+    "id": "recommend-space-not-horror",
+    "query": "space movie not horror",
+    "mode": "recommend",
+    "expected": {
+      "titles": [
+        "Interstellar",
+        "The Martian",
+        "Gravity",
+        "Ad Astra",
+        "Apollo 13"
+      ]
+    },
+    "tags": ["recommend", "exclusion"]
+  },
+  {
+    "id": "recommend-comedy-under-90",
+    "query": "comedy under 90 minutes",
+    "mode": "recommend",
+    "expected": {
+      "titles": [
+        "Airplane!",
+        "The Naked Gun: From the Files of Police Squad!",
+        "Borat",
+        "Napoleon Dynamite",
+        "Office Space"
+      ]
+    },
+    "tags": ["recommend", "runtime"]
+  },
+  {
+    "id": "recommend-thriller-netflix",
+    "query": "thriller on netflix",
+    "mode": "recommend",
+    "expected": {
+      "titles": [
+        "Bird Box",
+        "Extraction",
+        "The Platform",
+        "Fractured",
+        "Don't Look Up"
+      ]
+    },
+    "tags": ["recommend", "provider"]
   }
 ]

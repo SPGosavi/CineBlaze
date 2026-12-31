@@ -16,6 +16,8 @@
 - **Taste-Based Personalization**: Implicit feedback loops capturing user clicks, searches, and watch actions in an append-only event stream, synthesized into offline taste profiles and dynamic "For You" recommendations.
 - **Unified Media Enrichment**: Consolidates streaming availability (JustWatch/TMDB), multi-platform critical ratings (IMDb, Rotten Tomatoes, TMDB), trailers, runtimes, and season counts into a single payload.
 - **Fail-Open Graceful Degradation**: Every infrastructure component (PostgreSQL, Redis, Firebase Auth, Sentry) is optional. If any layer fails or is omitted from the deployment, the platform degrades to in-process fallbacks without taking down core discovery.
+- **Browse by Genre & Person**: Every genre chip and director/creator name is a link. Genre pages filter by type, decade, language and minimum TMDB/IMDb/Rotten Tomatoes rating; person pages list the full filmography with client-side filters.
+- **Discover Shelves**: Trending (with an "In theatres" badge from TMDB `now_playing`), Netflix, Prime Video, Popular anime, a browser-local "Recently viewed" shelf and a "Browse by genre" row.
 
 ---
 
@@ -32,8 +34,8 @@ flowchart TB
 
     subgraph WebApp["Web Application — Next.js 16 (web/)"]
         BFF["BFF Route Handler<br/>/api/[...path]"]
-        RSC["React Server Components<br/>/, /[mediaType]/[id], /search"]
-        CSR["Client Islands<br/>Watchlist, SearchBar, Auth, SlidingRatings"]
+        RSC["React Server Components<br/>/, /[mediaType]/[id], /search,<br/>/genre/[slug], /person/[id]"]
+        CSR["Client Islands<br/>Watchlist, SearchBar + typeahead, Auth,<br/>BrowseFilters, FilmographyGrid, Recently viewed"]
         NextCache["Next.js Data Cache & ISR"]
     end
 
@@ -135,8 +137,21 @@ flowchart TB
 - **Rate Limiting**: Dual-bucket token-bucket rate limiter (`middleware/rateLimit.ts`):
   - _AI Limiter_: Strict quota per window (default 30/hour) for compute-intensive Groq inferences.
   - _TMDB Limiter_: Abuse-prevention ceiling (default 300/hour) for cached metadata lookups.
+  - _Suggest Limiter_: Larger bucket (default 600/hour) for the "Find a title" typeahead.
   - _Storage_: Backed by Redis Lua scripts, falling back to local memory when Redis is absent.
 - **Logging & Diagnostics**: Structured JSON logging via Pino with automatic redaction of API keys, tokens, and query credentials. `/health` and `/metrics` endpoints.
+- **Discovery endpoints** (all TMDB/OMDb free tiers, cached):
+
+  | Endpoint                       | Purpose                                                                                                                                                                             |
+  | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `GET /api/trending/anime`      | Popular anime series (TMDB discover, Animation + `anime` keyword, Japanese).                                                                                                        |
+  | `GET /api/browse/genre/:slug`  | Genre page: `type`, `sort`, `decade`, `lang`, `tmdb`, `imdb`, `rt`, `page`. IMDb/RT filters scan ≤ 3 TMDB pages and spend at most `BROWSE_MAX_OMDB_LOOKUPS_PER_REQUEST` OMDb calls. |
+  | `GET /api/person/:id?role=`    | Person profile, known-for and full filmography for a role (directing/acting/writing/producing).                                                                                     |
+  | `GET /api/person/lookup?name=` | Name → TMDB person id, for links on items cached before person ids existed.                                                                                                         |
+  | `GET /api/suggest?q=`          | Typeahead: up to 6 ranked titles/people from one `/search/multi` call.                                                                                                              |
+
+- **Shared genre registry** (`shared/src/genres.ts`): one list of genre slugs, labels and TMDB movie/TV ids, used by the genre chips, the genre pages, the sitemap and the backend's discover queries. "Anime" is a pseudo-genre (Animation + TMDB keyword 210024).
+- **Theatrical status** (`services/theatricalService.ts`): TMDB `/movie/now_playing` for `THEATRICAL_REGIONS` (default `IN,US`), cached for 6 hours and applied at read time as `in_theaters`, so cached title details never carry a stale flag.
 
 ### 3.3 Shared Contract (`shared/`)
 
@@ -173,18 +188,21 @@ sequenceDiagram
         Exp-->>BFF: 200 OK (x-cache: HIT)
         BFF-->>User: 200 OK JSON
     else Cache Miss
-        alt Query is direct title or generic browsing pattern
+        alt Query is a title (heuristic, or a ≤5-word TMDB title probe ≥ 0.85) or generic browsing pattern
             Exp->>TMDB: Search title directly (Fast Path)
             TMDB-->>Exp: Basic media results
         else AI Search Path
-            Exp->>AI: extractStructuredParams(query)
-            AI-->>Exp: { language, genres, actors, era, is_generic }
-            Exp->>Ground: Fetch search grounding context (Wikipedia / DDG)
+            Exp->>AI: extractStructuredParams(query) — local parser by default
+            AI->>TMDB: detectPeopleInQuery (≤ 2 person searches, cached 7 days)
+            AI-->>Exp: { language, genres, actors, directors, era, exclude_genres, max_runtime, providers }
+            Exp->>Ground: Grounding context (Wikipedia / DDG / TMDB / actor + director filmography / pgvector)
             Ground-->>Exp: Grounding snippet text
-            Exp->>AI: callGroqWithFallback(prompt + grounding)
-            AI-->>Exp: Candidate titles JSON [{ title, year, media_type }]
+            Exp->>AI: callGroqWithFallback(prompt + grounding) — the only LLM call on the happy path
+            AI-->>Exp: [{ title, year, media_type, confidence, reason }]
             Exp->>TMDB: fetchEnrichedData() with fuzzy matching & credits
             TMDB-->>Exp: EnrichedMedia candidates
+            Exp->>Exp: Re-rank 0.6·confidence + 0.25·overview overlap + 0.15·constraints
+            Exp->>TMDB: Fewer than 6? Top match's /recommendations as "related"
         end
         Exp->>Rank: applyClickFeedbackPriors(candidates)
         Rank-->>Exp: Re-ranked EnrichedMedia[]
@@ -405,6 +423,12 @@ flowchart TD
 
     FeedbackRerank --> FinalResults["Final EnrichedMedia Payload"]
 ```
+
+**Recommend mode** builds a pool instead of identifying a title: TMDB discover (two popularity pages + one top-rated page, plus a plot-keyword pool), honouring exclusions, runtime, platform and year range → a deterministic lexical pre-rank → the LLM picks 5–8 pool **indices** with a reason each (so no title is re-searched or invented) → franchise/year diversity → 12 results.
+
+**"You might also like"** on detail pages needs no LLM: TMDB recommendations, similar titles and the movie's collection are scored by rank, genre overlap, language and votes, keyed by id (`similar:v2:{type}:{id}`).
+
+**For You** weights history by action (watched 3, watchlisted 2, viewed 1, searched 0.5) decayed over 30 days, seeds candidates from the latest saved titles' TMDB recommendations ("Because you added …"), and never recommends a saved or watched title back.
 
 ---
 
