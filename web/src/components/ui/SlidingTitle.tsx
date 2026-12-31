@@ -13,7 +13,8 @@ export interface SlidingTitleProps {
 
 /**
  * Sliding title that scrolls via marquee animation ONLY if the text
- * does not fit in its container. Fits stay completely static.
+ * does not fit in its container. Fits stay completely static. With reduced
+ * motion, an overflowing title wraps to show in full instead of sliding.
  */
 function SlidingTitle({
   text,
@@ -54,8 +55,8 @@ function SlidingTitle({
 
   const hiddenClass = isOverflowing
     ? isRevealed
-      ? "motion-safe:hidden"
-      : "motion-safe:group-hover:hidden motion-safe:group-focus-within:hidden"
+      ? "motion-safe:hidden motion-reduce:whitespace-normal"
+      : "motion-safe:group-hover:hidden motion-safe:group-focus-within:hidden motion-reduce:group-hover:whitespace-normal motion-reduce:group-focus-within:whitespace-normal"
     : "";
 
   return (
