@@ -44,19 +44,18 @@ describe("server-api getTrending", () => {
   });
 
   it("revalidates via the Data Cache and aborts after TRENDING_REQUEST_TIMEOUT", async () => {
-    let seenInit: (RequestInit & { next?: { revalidate?: number } }) | undefined;
-    const fetchMock = vi.fn(
-      (_url: string, init: RequestInit & { next?: { revalidate?: number } }) => {
-        seenInit = init;
-        return new Promise((_resolve, reject) => {
-          init.signal?.addEventListener("abort", () => {
-            const err = new Error("aborted");
-            err.name = "AbortError";
-            reject(err);
-          });
+    type FetchInit = RequestInit & { next?: { revalidate?: number } };
+    let seenInit: FetchInit | undefined;
+    const fetchMock = vi.fn((_url: string, init: FetchInit) => {
+      seenInit = init;
+      return new Promise((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => {
+          const err = new Error("aborted");
+          err.name = "AbortError";
+          reject(err);
         });
-      }
-    );
+      });
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     const promise = getTrending("all");
