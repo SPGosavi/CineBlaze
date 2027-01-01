@@ -28,6 +28,26 @@ const log = childLogger("trending");
 const TRENDING_TTL_SECONDS = 21_600;
 
 /**
+ * Per-item deadline during shelf enrichment. A stalled TMDB retry or OMDb
+ * lookup on one title falls back to the basic card instead of holding the
+ * whole shelf open past the frontend's timeout.
+ */
+const ENRICH_ITEM_TIMEOUT_MS = 4_000;
+
+function withItemTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`Enrichment timed out after ${ms}ms`)),
+      ms
+    );
+  });
+  return Promise.race([promise, deadline]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+/**
  * Enriches a shelf with credits, providers and ratings.
  *
  * Bounded and settled. Previously this was `Promise.all` over twelve items,
@@ -38,17 +58,22 @@ const TRENDING_TTL_SECONDS = 21_600;
  */
 async function enrichShelf(items: BasicTmdbResult[]): Promise<EnrichedMedia[]> {
   const settled = await mapSettledLimit(items, async (item) => {
-    const [extra, ratings] = await Promise.all([
-      fetchEnrichedDataById(item.id, item.media_type),
-      fetchRatings(item.title, item.release_date?.split("-")[0]),
-    ]);
+    return withItemTimeout(
+      (async () => {
+        const [extra, ratings] = await Promise.all([
+          fetchEnrichedDataById(item.id, item.media_type),
+          fetchRatings(item.title, item.release_date?.split("-")[0]),
+        ]);
 
-    return {
-      ...item,
-      ...extra,
-      imdb_rating: ratings.imdb ?? null,
-      rotten_tomatoes: ratings.rt ?? null,
-    } as EnrichedMedia;
+        return {
+          ...item,
+          ...extra,
+          imdb_rating: ratings.imdb ?? null,
+          rotten_tomatoes: ratings.rt ?? null,
+        } as EnrichedMedia;
+      })(),
+      ENRICH_ITEM_TIMEOUT_MS
+    );
   });
 
   const enriched: EnrichedMedia[] = [];

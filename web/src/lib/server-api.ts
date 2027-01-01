@@ -18,6 +18,7 @@ import {
   BROWSE_REQUEST_TIMEOUT,
   DEFAULT_REQUEST_TIMEOUT,
   DETAIL_REVALIDATE_SECONDS,
+  TRENDING_REQUEST_TIMEOUT,
   TRENDING_REVALIDATE_SECONDS,
 } from "./constants";
 import { toQueryString } from "./browse";
@@ -172,6 +173,7 @@ export async function getTrending(
 
   const result = await get<TrendingResponse>(path, {
     revalidate: TRENDING_REVALIDATE_SECONDS,
+    timeoutMs: TRENDING_REQUEST_TIMEOUT,
     tags: ["trending", `trending:${shelf}`],
   });
 

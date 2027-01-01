@@ -24,9 +24,9 @@ const JOBS: ScheduledJob[] = [
     // Matches the shelves' six-hour TTL, so the refresh lands just as the
     // entries would otherwise go stale.
     intervalMs: 6 * HOUR,
-    // Not zero: the first request after a deploy should not be competing with
-    // a full shelf rebuild for the outbound concurrency budget.
-    initialDelayMs: 30_000,
+    // Warm shortly after boot so the first visitors on a cold deploy do not
+    // pay for the full shelf rebuild on the request path.
+    initialDelayMs: 2_000,
     enabled: () => true,
     run: refreshTrending,
   },
