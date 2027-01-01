@@ -13,6 +13,14 @@ import { TrendingRowSkeleton } from "@/components/ui/Skeleton";
 import { FailedToLoad } from "@/components/ui/StatePanels";
 import Well from "@/components/ui/Well";
 
+/**
+ * Render dynamically so a transient backend timeout cannot be pinned as a
+ * failed full-route HTML response across all visitors for 10 minutes.
+ * Healthy shelf payloads are still cached in the Next.js Data Cache via
+ * `revalidate: TRENDING_REVALIDATE_SECONDS` in `getTrending`.
+ */
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "Discover what to watch next",
   description: SITE_DESCRIPTION,

@@ -18,6 +18,14 @@ export const AI_REQUEST_TIMEOUT = 120_000;
 export const DEFAULT_REQUEST_TIMEOUT = 15_000;
 
 /**
+ * Timeout for the home-page trending shelves.
+ *
+ * Longer than DEFAULT_REQUEST_TIMEOUT so a cold backend wake-up or cold shelf
+ * enrichment does not abort all four shelves simultaneously at 15s.
+ */
+export const TRENDING_REQUEST_TIMEOUT = 30_000;
+
+/**
  * Genre and person pages can enrich up to ~60 titles with OMDb ratings on a
  * cold cache, so they get a longer budget than ordinary lookups.
  */

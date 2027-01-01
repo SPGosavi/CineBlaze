@@ -132,12 +132,15 @@ export async function invalidatePrefix(prefix: string): Promise<number> {
   return removed;
 }
 
+const inFlight = new Map<string, Promise<unknown>>();
+
 /**
  * Cache-aside in one call.
  *
  * Wraps the read/miss/fetch/write/return cycle that was hand-written at nine
- * call sites, including the stale fallback. Callers that need to vary the
- * response (headers, status) still do it by hand.
+ * call sites, including the stale fallback. Deduplicates concurrent misses
+ * for the same key (singleflight) so a cold start or simultaneous SSR render
+ * fires one upstream fetch instead of multiplying the fan-out.
  */
 export async function remember<T>(
   key: string,
@@ -147,9 +150,29 @@ export async function remember<T>(
   const fresh = await get<T>(key);
   if (fresh !== undefined) return { value: fresh, hit: true, stale: false };
 
-  try {
+  const pending = inFlight.get(key) as Promise<T> | undefined;
+  if (pending) {
+    try {
+      return { value: await pending, hit: true, stale: false };
+    } catch (error) {
+      const fallback = await getStale<T>(key);
+      if (fallback) {
+        return { value: fallback.value, hit: true, stale: true };
+      }
+      throw error;
+    }
+  }
+
+  const work = (async () => {
     const value = await produce();
     await set(key, value, ttlSeconds);
+    return value;
+  })();
+
+  inFlight.set(key, work);
+
+  try {
+    const value = await work;
     return { value, hit: false, stale: false };
   } catch (error) {
     const fallback = await getStale<T>(key);
@@ -161,6 +184,8 @@ export async function remember<T>(
       return { value: fallback.value, hit: true, stale: true };
     }
     throw error;
+  } finally {
+    inFlight.delete(key);
   }
 }
 

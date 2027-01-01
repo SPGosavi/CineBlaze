@@ -1,8 +1,12 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
-import { findMovies } from "./server-api";
+import { findMovies, getTrending } from "./server-api";
+import {
+  TRENDING_REQUEST_TIMEOUT,
+  TRENDING_REVALIDATE_SECONDS,
+} from "./constants";
 
 describe("server-api findMovies", () => {
   beforeEach(() => {
@@ -26,5 +30,42 @@ describe("server-api findMovies", () => {
     ];
     expect(init.cache).toBe("no-store");
     expect((init as { next?: unknown }).next).toBeUndefined();
+  });
+});
+
+describe("server-api getTrending", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("revalidates via the Data Cache and aborts after TRENDING_REQUEST_TIMEOUT", async () => {
+    type FetchInit = RequestInit & { next?: { revalidate?: number } };
+    let seenInit: FetchInit | undefined;
+    const fetchMock = vi.fn((_url: string, init: FetchInit) => {
+      seenInit = init;
+      return new Promise((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () => {
+          const err = new Error("aborted");
+          err.name = "AbortError";
+          reject(err);
+        });
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const promise = getTrending("all");
+    await vi.advanceTimersByTimeAsync(TRENDING_REQUEST_TIMEOUT);
+    const result = await promise;
+
+    expect(seenInit?.next?.revalidate).toBe(TRENDING_REVALIDATE_SECONDS);
+    expect(result).toEqual({
+      status: "failed",
+      reason: `Upstream did not respond within ${TRENDING_REQUEST_TIMEOUT}ms`,
+    });
   });
 });
